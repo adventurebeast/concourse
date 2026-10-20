@@ -18,11 +18,6 @@ async function read() {
   return Array.isArray(list) ? list.filter((p) => typeof p === 'string') : []
 }
 
-async function write(list) {
-  trackPending(storePath(), list)
-  return enqueue(() => writeJsonAtomic(storePath(), list))
-}
-
 // Return recents that still exist on disk, pruning any that don't, as
 // [{ path, name }] most-recent first.
 export async function getRecents() {

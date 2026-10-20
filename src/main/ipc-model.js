@@ -120,7 +120,11 @@ async function provisionBundled(rt, { send, signal }) {
       received += buf.length
       const percent = total ? Math.min(1, received / total) : 0
       const mb = (received / 1e6).toFixed(0)
-      send({ phase: 'downloading', status: total ? `Downloading model — ${mb} MB` : 'Downloading model…', percent })
+      send({
+        phase: 'downloading',
+        status: total ? `Downloading model — ${mb} MB` : 'Downloading model…',
+        percent
+      })
     }
     await new Promise((resolve, reject) => file.end((err) => (err ? reject(err) : resolve())))
   } catch (err) {
@@ -157,7 +161,11 @@ export function registerModel() {
     }
 
     if (rt.kind === 'none') {
-      send({ phase: 'error', error: 'No local runtime is available. Install Ollama from ollama.com, or use a packaged build with the bundled runtime.' })
+      send({
+        phase: 'error',
+        error:
+          'No local runtime is available. Install Ollama from ollama.com, or use a packaged build with the bundled runtime.'
+      })
       return { ok: false, error: 'no-runtime' }
     }
     if (rt.kind === 'external') {
@@ -180,7 +188,10 @@ export function registerModel() {
         send({ phase: 'starting', status: 'Starting the local runtime…' })
         await ensureLocalRuntimeStarted({ force: true })
         if (!(await waitForReachable(rt.baseUrl, 20000))) {
-          send({ phase: 'error', error: 'Could not start Ollama. Open the Ollama app, then try again.' })
+          send({
+            phase: 'error',
+            error: 'Could not start Ollama. Open the Ollama app, then try again.'
+          })
           return { ok: false, error: 'runtime-unavailable' }
         }
         send({ phase: 'downloading', status: 'Downloading model…', percent: 0 })

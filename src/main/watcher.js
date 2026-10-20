@@ -25,8 +25,7 @@ const IGNORED =
 // per-file status, while .git/objects + .git/logs stay filtered. We deliberately
 // leave .git/index ignored: `git status` itself can rewrite it (→ refresh loop),
 // and staging alone never changes a file's explorer letter (it stays 'M').
-const GIT_STATE =
-  /(^|[/\\])\.git[/\\]((HEAD|ORIG_HEAD|MERGE_HEAD|packed-refs)$|refs[/\\])/
+const GIT_STATE = /(^|[/\\])\.git[/\\]((HEAD|ORIG_HEAD|MERGE_HEAD|packed-refs)$|refs[/\\])/
 
 const DEBOUNCE_MS = 150
 

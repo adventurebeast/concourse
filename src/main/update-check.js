@@ -15,8 +15,12 @@ const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
 // Strict "a newer than b" for our dotted x.y.z tags. Missing/non-numeric parts
 // count as 0, so a pre-release suffix can't read as "newer" than the plain tag.
 export function isNewer(a, b) {
-  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0)
-  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0)
+  const pa = String(a)
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0)
+  const pb = String(b)
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0)
   for (let i = 0; i < 3; i++) {
     const d = (pa[i] || 0) - (pb[i] || 0)
     if (d !== 0) return d > 0

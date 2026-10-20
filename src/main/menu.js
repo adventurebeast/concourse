@@ -100,9 +100,7 @@ function buildMenuSync({ onNewWindow, onOpenSettings }, recents) {
   }))
   const openRecent = {
     label: 'Open Recent',
-    submenu: recentItems.length
-      ? recentItems
-      : [{ label: 'No Recent Folders', enabled: false }]
+    submenu: recentItems.length ? recentItems : [{ label: 'No Recent Folders', enabled: false }]
   }
 
   const fileMenu = {
@@ -110,16 +108,27 @@ function buildMenuSync({ onNewWindow, onOpenSettings }, recents) {
     submenu: [
       { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => onNewWindow() },
       { type: 'separator' },
-      { label: 'New File', accelerator: 'CmdOrCtrl+N', click: (_i, win) => toRenderer(win, 'new-file') },
+      {
+        label: 'New File',
+        accelerator: 'CmdOrCtrl+N',
+        click: (_i, win) => toRenderer(win, 'new-file')
+      },
       { label: 'New Folder', click: (_i, win) => toRenderer(win, 'new-folder') },
       { type: 'separator' },
-      { label: 'Open Folder…', accelerator: 'CmdOrCtrl+Shift+O', click: (_i, win) => toRenderer(win, 'open-folder') },
+      {
+        label: 'Open Folder…',
+        accelerator: 'CmdOrCtrl+Shift+O',
+        click: (_i, win) => toRenderer(win, 'open-folder')
+      },
       openRecent,
       { type: 'separator' },
       // Reveal the current workspace root in the OS file browser — same action as the
       // file-tree's reveal button, so menu and toolbar can't drift. No-ops (in the
       // renderer) when no folder is open.
-      { label: isMac ? 'Reveal in Finder' : 'Show in File Explorer', click: (_i, win) => toRenderer(win, 'reveal-in-finder') },
+      {
+        label: isMac ? 'Reveal in Finder' : 'Show in File Explorer',
+        click: (_i, win) => toRenderer(win, 'reveal-in-finder')
+      },
       // Non-mac: Settings lives here (no app menu to host it).
       ...(isMac ? [] : [{ type: 'separator' }, settingsItem]),
       { type: 'separator' },
@@ -132,14 +141,33 @@ function buildMenuSync({ onNewWindow, onOpenSettings }, recents) {
   const viewMenu = {
     label: 'View',
     submenu: [
-      { label: 'Command Palette…', accelerator: 'CmdOrCtrl+K', click: (_i, win) => toRenderer(win, 'palette') },
+      {
+        label: 'Command Palette…',
+        accelerator: 'CmdOrCtrl+K',
+        click: (_i, win) => toRenderer(win, 'palette')
+      },
       { type: 'separator' },
-      { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B', click: (_i, win) => toRenderer(win, 'toggle-sidebar') },
-      { label: 'Toggle Terminal Panel', accelerator: 'CmdOrCtrl+Shift+J', click: (_i, win) => toRenderer(win, 'toggle-panel') },
-      { label: 'Terminals Only (Hide Editor)', click: (_i, win) => toRenderer(win, 'toggle-terminals') },
+      {
+        label: 'Toggle Sidebar',
+        accelerator: 'CmdOrCtrl+B',
+        click: (_i, win) => toRenderer(win, 'toggle-sidebar')
+      },
+      {
+        label: 'Toggle Terminal Panel',
+        accelerator: 'CmdOrCtrl+Shift+J',
+        click: (_i, win) => toRenderer(win, 'toggle-panel')
+      },
+      {
+        label: 'Terminals Only (Hide Editor)',
+        click: (_i, win) => toRenderer(win, 'toggle-terminals')
+      },
       { type: 'separator' },
       { label: 'Explorer', click: (_i, win) => toRenderer(win, 'view-explorer') },
-      { label: 'Search', accelerator: 'CmdOrCtrl+Shift+F', click: (_i, win) => toRenderer(win, 'view-search') },
+      {
+        label: 'Search',
+        accelerator: 'CmdOrCtrl+Shift+F',
+        click: (_i, win) => toRenderer(win, 'view-search')
+      },
       { label: 'Source Control', click: (_i, win) => toRenderer(win, 'view-scm') },
       { type: 'separator' },
       // Zoom the whole UI. These roles were lost when this custom menu replaced
@@ -161,7 +189,11 @@ function buildMenuSync({ onNewWindow, onOpenSettings }, recents) {
   const terminalMenu = {
     label: 'Terminal',
     submenu: [
-      { label: 'New Terminal', accelerator: 'CmdOrCtrl+T', click: (_i, win) => toRenderer(win, 'term-new') },
+      {
+        label: 'New Terminal',
+        accelerator: 'CmdOrCtrl+T',
+        click: (_i, win) => toRenderer(win, 'term-new')
+      },
       // No accelerator: ⌘W is renderer-owned (close-terminal + confirm dialog).
       { label: 'Close Terminal', click: (_i, win) => toRenderer(win, 'term-close') },
       { type: 'separator' },
@@ -174,13 +206,37 @@ function buildMenuSync({ onNewWindow, onOpenSettings }, recents) {
       {
         label: 'Layout',
         submenu: [
-          { label: 'Tabs', accelerator: 'CmdOrCtrl+U', click: (_i, win) => toRenderer(win, 'layout-tabs') },
-          { label: 'Grid', accelerator: 'CmdOrCtrl+I', click: (_i, win) => toRenderer(win, 'layout-grid') },
-          { label: 'Stack', accelerator: 'CmdOrCtrl+O', click: (_i, win) => toRenderer(win, 'layout-stack') },
-          { label: 'Deck', accelerator: 'CmdOrCtrl+J', click: (_i, win) => toRenderer(win, 'layout-deck') },
-          { label: 'Flow', accelerator: 'CmdOrCtrl+P', click: (_i, win) => toRenderer(win, 'layout-flow') },
+          {
+            label: 'Tabs',
+            accelerator: 'CmdOrCtrl+U',
+            click: (_i, win) => toRenderer(win, 'layout-tabs')
+          },
+          {
+            label: 'Grid',
+            accelerator: 'CmdOrCtrl+I',
+            click: (_i, win) => toRenderer(win, 'layout-grid')
+          },
+          {
+            label: 'Stack',
+            accelerator: 'CmdOrCtrl+O',
+            click: (_i, win) => toRenderer(win, 'layout-stack')
+          },
+          {
+            label: 'Deck',
+            accelerator: 'CmdOrCtrl+J',
+            click: (_i, win) => toRenderer(win, 'layout-deck')
+          },
+          {
+            label: 'Flow',
+            accelerator: 'CmdOrCtrl+P',
+            click: (_i, win) => toRenderer(win, 'layout-flow')
+          },
           { type: 'separator' },
-          { label: 'Cycle Layout', accelerator: 'CmdOrCtrl+Shift+L', click: (_i, win) => toRenderer(win, 'layout-cycle') }
+          {
+            label: 'Cycle Layout',
+            accelerator: 'CmdOrCtrl+Shift+L',
+            click: (_i, win) => toRenderer(win, 'layout-cycle')
+          }
         ]
       }
     ]

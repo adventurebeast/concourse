@@ -49,7 +49,9 @@ function normalize(combo) {
   if (parts.includes('mod') || parts.includes('cmd') || parts.includes('ctrl')) mods.push('mod')
   if (parts.includes('alt') || parts.includes('option')) mods.push('alt')
   if (parts.includes('shift')) mods.push('shift')
-  const key = parts.filter((p) => !['mod', 'cmd', 'ctrl', 'alt', 'option', 'shift'].includes(p)).pop()
+  const key = parts
+    .filter((p) => !['mod', 'cmd', 'ctrl', 'alt', 'option', 'shift'].includes(p))
+    .pop()
   return [...mods, aliasKey(key)].join('+')
 }
 

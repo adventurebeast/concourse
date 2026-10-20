@@ -242,7 +242,9 @@ function render() {
     navItem.textContent = g.label
     navItem.dataset.target = sectionId(g.id)
     navItem.addEventListener('click', () =>
-      document.getElementById(sectionId(g.id))?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      document
+        .getElementById(sectionId(g.id))
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     )
     nav.appendChild(navItem)
 
@@ -389,9 +391,9 @@ api.settings.onChanged((payload) => {
     (entries) => {
       for (const en of entries) {
         if (!en.isIntersecting) continue
-        nav.querySelectorAll('.settings-nav-item').forEach((n) =>
-          n.classList.toggle('active', n.dataset.target === en.target.id)
-        )
+        nav
+          .querySelectorAll('.settings-nav-item')
+          .forEach((n) => n.classList.toggle('active', n.dataset.target === en.target.id))
       }
     },
     { root: content, rootMargin: '0px 0px -65% 0px', threshold: 0 }

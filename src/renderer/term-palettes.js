@@ -21,8 +21,14 @@
 // Default = the original eight identity hues, used for BOTH light and dark so
 // existing terminals look exactly as they did before palettes existed.
 const DEFAULT_COLORS = [
-  '#4f9cff', '#f0883e', '#3fb950', '#db61a2',
-  '#a371f7', '#e3b341', '#56d4dd', '#f85149'
+  '#4f9cff',
+  '#f0883e',
+  '#3fb950',
+  '#db61a2',
+  '#a371f7',
+  '#e3b341',
+  '#56d4dd',
+  '#f85149'
 ]
 
 // Built-in palettes. Each: 8 hues, index-aligned across light[]/dark[] (light[i]
@@ -103,7 +109,10 @@ export function parseCustomColors(raw) {
     }
   }
 
-  const list = t.split(/[\s,;]+/).map(normHex).filter(Boolean)
+  const list = t
+    .split(/[\s,;]+/)
+    .map(normHex)
+    .filter(Boolean)
   return list.length ? { light: list, dark: list } : null
 }
 
