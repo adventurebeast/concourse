@@ -11,6 +11,7 @@ import { makeFigure, paint } from './dot-figure.js' // SVG dot-matrix renderer f
 import { colorsFor } from './term-palettes.js'
 import { safeAgentResumeCommand, terminalPresentation } from './terminal-context-policy.js'
 import { processContext } from '../shared/terminal-process.js'
+import { attachTerminalClipboard } from './terminal-clipboard.js'
 import { cleanChatTitle } from '../shared/chat-title.js'
 
 // The one-time coach mark that explains Pulse the first time a tab starts
@@ -988,9 +989,11 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       // pull someone reading history back to the live prompt. Rejoin on actual
       // keyboard/paste/IME interaction below, without inspecting input bytes.
       scrollOnUserInput: false,
+      macOptionClickForcesSelection: true,
       allowProposedApi: true
     })
     const fit = new FitAddon()
+    attachTerminalClipboard(term, (text) => api.clipboard.writeText(text))
     term.loadAddon(fit)
     // Make plain http(s):// URLs in output clickable. Gated on ⌘/Ctrl (like VS Code)
     // so an ordinary click still places the cursor / selects text without opening a
