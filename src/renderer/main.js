@@ -733,21 +733,9 @@ function migrateSession(blob) {
   return blob
 }
 
-// Rebuild the workbench from a saved blob. Terminals come back as fresh shells.
 async function restoreSession(blob) {
   blob = migrateSession(blob)
-  const ts = blob && blob.terminals
-  if (!ts || !terminals.restore(ts)) terminals.create()
-
-  // Fleet resurrection: several restored panes may each be offering to bring
-  // their agent back (per-pane cards) — give the whole fleet one click too.
-  const resumable = terminals.pendingResumeCount()
-  if (resumable >= 2) {
-    showToast(`${resumable} agents can pick up where they left off.`, {
-      kind: 'info',
-      action: { label: 'Resume all', onClick: () => terminals.resumeAllPending() }
-    })
-  }
+  terminals.create()
 
   // Each restored file fires onTabsChange; suppress the terminals-only reaction to those
   // (see the onTabsChange wiring above) so the saved preference applied at the end wins.

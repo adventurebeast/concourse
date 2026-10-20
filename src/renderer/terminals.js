@@ -422,70 +422,6 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
   function newTab() {
     return create({})
   }
-  function dismissPaneLauncher(s) {
-    if (!s.launcher) return
-    s.launcher.remove()
-    s.launcher = null
-    s.resumeCmd = null
-  }
-
-  // A restored pane that was running an agent can offer an explicit resume action.
-  // when the app closed — offer to bring it back with one click. Shows the exact
-  // command it will run (no surprises); typing into the pane dismisses it via the
-  // same s.launcher path as the first-run launcher.
-  function mountResumeCard(s, original, resumeCmd) {
-    const esc = (t) =>
-      String(t).replace(
-        /[&<>"]/g,
-        (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]
-      )
-    const el = document.createElement('div')
-    el.className = 'pane-launcher'
-    el.innerHTML =
-      `<div class="pane-launcher-card">` +
-      `<div class="pl-title">Pick up where you left off</div>` +
-      `<div class="pl-sub">This pane was running <code>${esc(original)}</code>.</div>` +
-      `<div class="pl-actions">` +
-      `<button class="pl-btn primary"><span class="pl-btn-icon">${icon('wand', 15)}</span>Resume · ${esc(resumeCmd)}</button>` +
-      `</div>` +
-      `<button class="pl-link">Just a shell</button>` +
-      `</div>`
-    el.querySelector('.pl-btn').addEventListener('click', () => launchAgentInPane(s, resumeCmd))
-    el.querySelector('.pl-link').addEventListener('click', () => {
-      dismissPaneLauncher(s)
-      s.term.focus()
-    })
-    s.body.appendChild(el)
-    s.launcher = el
-    s.resumeCmd = resumeCmd
-  }
-
-  // How many restored panes are still offering a resume, and one click for all of
-  // them — backs the "Resume all" toast shown after a session restore (main.js).
-  function pendingResumeCount() {
-    let n = 0
-    for (const s of sessions.values()) if (s.launcher && s.resumeCmd) n++
-    return n
-  }
-  function resumeAllPending() {
-    for (const s of sessions.values())
-      if (s.launcher && s.resumeCmd) launchAgentInPane(s, s.resumeCmd)
-  }
-  // Run an agent in an existing (empty) pane — the launcher's reuse path. Mirrors the
-  // create({command}) preset seam: mark used, start the pulse immediately for instant
-  // feedback, then send the command. A missing binary just prints "command not
-  // found" harmlessly, which is why the copy never promises success.
-  function launchAgentInPane(s, command) {
-    dismissPaneLauncher(s)
-    s.used = true
-    s.resumeCommand = safeAgentResumeCommand(command)
-    setState(s, 'working') // pulse the tab the instant they click — immediate feedback
-    coachOnce('pulse', PULSE_COACH)
-    resumeFollow(s)
-    api.term.input(s.id, command + '\r')
-    s.term.focus()
-  }
-
   // ---- confirmation before terminating a shell (no window.confirm) ----
   // Only one dialog at a time. A second confirmClose() while one is open would
   // stack a second overlay AND install a second global keydown listener (the
@@ -892,10 +828,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
   }
 
   // ---- create / destroy ----
-  // `cwd` and `resumeCommand` arrive on restored panes (from the session blob):
-  // the shell reopens in its old directory and, when resumeCommand is a known
-  // agent, the pane offers to resume it (mountResumeCard).
-  function create({ command, restored, cwd, resumeCommand, customLabel } = {}) {
+  function create({ command, restored, cwd, customLabel } = {}) {
     const id = 'term-' + ++counter
     // Security boundary: the display identity comes only from the internal
     // ordinal or an explicitly user-authored label. It is never sourced from
@@ -1047,12 +980,10 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       //                      OSC-title pings, a no-op redraw) can't pin the pane in `working`
       used: false, // boolean interaction signal only; no keystrokes or pasted bytes retained
       isShell: !command, // plain shell vs an agent preset — gates untouched-shell state detection
-      resumeCommand:
-        safeAgentResumeCommand(command) || safeAgentResumeCommand(resumeCommand) || null,
+      resumeCommand: safeAgentResumeCommand(command) || null,
       //                 Only a normalized allowlisted agent command is persisted; never
       //                 arbitrary shell input or arguments (see terminal-context-policy.js).
       cwd: cwd || null, // shell's cwd at the last prompt (OSC 5152) — persisted with the blob
-      resumeCmd: null, // set while a restored pane's resume card is up (see mountResumeCard)
       baseName: displayName, // current user-visible identity used by notifications
       ordinalName,
       customLabel: cleanCustomLabel(customLabel) || null
@@ -1073,13 +1004,6 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     if (command) {
       paintWorking(s)
       armSettle(s)
-    }
-
-    // Fleet resurrection: a restored pane that was running a known agent offers
-    // to bring it back with one click. Typing into the pane dismisses it.
-    if (restored && resumeCommand) {
-      const safeResume = safeAgentResumeCommand(resumeCommand)
-      if (safeResume) mountResumeCard(s, safeResume, safeResume)
     }
 
     // A restored pane reopens in its persisted cwd (main confines it to the
@@ -1165,8 +1089,6 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     // interrupting a shell the user is driving, while stdin stays transport-only.
     const interacted = () => {
       s.used = true
-      if (s.resumeCmd) s.resumeCommand = null
-      dismissPaneLauncher(s)
     }
     cellBody.addEventListener('keydown', interacted, true)
     cellBody.addEventListener('paste', interacted, true)
@@ -1348,7 +1270,6 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       create({
         restored: true,
         cwd: t.cwd,
-        resumeCommand: t.resumeCommand,
         customLabel: t.customLabel
       })
     }
@@ -1683,9 +1604,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
         armSettle(s)
       }
     } else if (context.kind === 'shell') {
-      // A known shell has regained the foreground. Stale agent resumes should not
-      // survive an agent's exit; preserve only an as-yet-unaccepted restore card.
-      if (!s.resumeCmd) s.resumeCommand = null
+      s.resumeCommand = null
       if (previous?.running) {
         clearTimeout(s.idleTimer)
         s.idleTimer = null
@@ -2055,8 +1974,6 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     getState,
     restore,
     revealPane,
-    pendingResumeCount,
-    resumeAllPending,
     dispose
   }
 }
