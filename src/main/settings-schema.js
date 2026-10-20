@@ -279,6 +279,14 @@ export const SETTINGS_GROUPS = [
     label: 'AI · Command Suggestions',
     settings: [
       {
+        key: 'terminal.autoTitles',
+        label: 'Automatic Chat Titles',
+        description:
+          'Name linked Codex and Claude chats with the local 0.5B model. Refreshes every three minutes; manual names take priority.',
+        type: 'boolean',
+        default: true
+      },
+      {
         key: 'pulse.provider',
         label: 'Provider',
         description:

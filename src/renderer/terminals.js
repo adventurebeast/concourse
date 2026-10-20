@@ -4,13 +4,14 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { icon } from './icons.js'
-import { coachOnce } from './toast.js'
+import { coachOnce, showToast } from './toast.js'
 import { matchesAwaitPrompt } from './pulse-detect.js'
 import { RESTING_GRID, STATIC_GRID, MIN_WORKING_GRID, createThinker } from './braille-thinker.js' // working-figure engine
 import { makeFigure, paint } from './dot-figure.js' // SVG dot-matrix renderer for the figure
 import { colorsFor } from './term-palettes.js'
 import { safeAgentResumeCommand, terminalPresentation } from './terminal-context-policy.js'
 import { processContext } from '../shared/terminal-process.js'
+import { cleanChatTitle } from '../shared/chat-title.js'
 
 // The one-time coach mark that explains Pulse the first time a tab starts
 // working. Fired from every path that starts an agent (launcher reuse, '+' preset,
@@ -362,9 +363,35 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       menu.appendChild(button)
     }
     item('Rename…', () => renameStart(s, labelEl))
-    if (s.customLabel)
+    item('Link Chat for Automatic Naming…', async () => {
+      const result = await api.term.linkChat?.(s.id).catch(() => 'unavailable')
+      if (result === 'linked') {
+        s.customLabel = null
+        s.titleStopped = false
+        s.chatLinked = true
+        refreshIdentity(s)
+      } else if (result !== 'canceled') {
+        showToast(
+          result === 'disabled'
+            ? 'Enable Automatic Chat Titles in Settings first.'
+            : 'Choose a Codex or Claude chat transcript from its local sessions folder.',
+          { kind: 'info' }
+        )
+      }
+    })
+    if (s.chatTitle || s.chatLinked)
+      item('Stop Automatic Naming', () => {
+        api.term.unlinkChat?.(s.id)
+        s.chatTitle = ''
+        s.chatLinked = false
+        s.titleStopped = true
+        refreshIdentity(s)
+      })
+    if (s.customLabel || s.titleStopped)
       item('Use Automatic Name', () => {
         s.customLabel = null
+        s.titleStopped = false
+        api.term.pauseTitle?.(s.id, false)
         refreshIdentity(s)
       })
     item('New Terminal Here', () => create({ cwd: s.cwd || getRoot() }))
@@ -787,7 +814,11 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       const looking = document.hasFocus() && activeId === s.id
       if (!looking) {
         s.unseen = true
-        onAwait?.({ id: s.id, name: s.baseName, summary: '' })
+        onAwait?.({
+          id: s.id,
+          name: terminalPresentation({ ...s, chatTitle: '', context: s.processContext }).name,
+          summary: ''
+        })
       }
     } else if (next === 'working') {
       s.unseen = false
@@ -1051,7 +1082,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     // A restored pane reopens in its persisted cwd (main confines it to the
     // workspace root and falls back safely if the folder is gone). Prompt policy
     // (the opt-in "Simplified Prompt") is the main process's call — see ipc-pty.js.
-    api.term.create(id, cwd || getRoot())
+    api.term.create(id, cwd || getRoot(), { titlePaused: !!customLabel })
     // Cmd+Backspace clears the whole input line — the macOS "delete to start of
     // line" gesture, mapped onto the shell's kill-line. We send Ctrl+E (jump to
     // end) then Ctrl+U (kill from cursor to start) so the line is wiped no matter
@@ -1262,7 +1293,10 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       finished = true
       activeRename = null
       input.replaceWith(labelEl)
-      if (commit) s.customLabel = cleanCustomLabel(input.value) || null
+      if (commit) {
+        s.customLabel = cleanCustomLabel(input.value) || null
+        api.term.pauseTitle?.(s.id, !!s.customLabel)
+      }
       refreshIdentity(s)
       // Wait until Enter/Escape has finished dispatching before returning to xterm.
       if (focusTerminal)
@@ -1658,6 +1692,13 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     refreshIdentity(s)
   })
 
+  const offChatTitle = api.term.onChatTitle?.(({ id, title }) => {
+    const s = sessions.get(id)
+    if (!s || s.status === 'exited') return
+    s.chatTitle = cleanChatTitle(title)
+    refreshIdentity(s)
+  })
+
   api.term.onData(({ id, data }) => {
     const s = sessions.get(id)
     if (!s) return
@@ -1977,6 +2018,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     // running", so honor it for these too, not just the per-pane timers.
     clearInterval(animTimer)
     offContext?.()
+    offChatTitle?.()
     dismissTabMenu?.()
     panesResizeObserver.disconnect()
     window.removeEventListener('keydown', onFlowArrowKey)

@@ -5,13 +5,14 @@
 // used as label material or persisted for later restoration. Keep the allowed sources
 // small and explicit here so UI changes do not accidentally reintroduce input capture.
 import { processContext } from '../shared/terminal-process.js'
+import { cleanChatTitle } from '../shared/chat-title.js'
 
-// All automatic presentation is assembled from an ordinal and fixed vocabulary.
-// Even a malformed IPC payload's `label`/`kind` cannot become header material.
-export function terminalPresentation({ ordinal, customLabel, context, status, state }) {
+export function terminalPresentation({ ordinal, customLabel, chatTitle, context, status, state }) {
   const safe = processContext(context?.process, context?.running === true)
   const number = Number.isSafeInteger(ordinal) && ordinal > 0 ? ordinal : 1
-  const name = customLabel || (safe.process ? `${safe.label} · ${number}` : `Terminal ${number}`)
+  const topic = cleanChatTitle(chatTitle)
+  const name =
+    customLabel || topic || (safe.process ? `${safe.label} · ${number}` : `Terminal ${number}`)
   const activity =
     status === 'exited'
       ? 'Exited'
@@ -22,7 +23,7 @@ export function terminalPresentation({ ordinal, customLabel, context, status, st
           : safe.kind === 'shell' && !safe.running
             ? 'Shell ready'
             : 'Quiet'
-  const detail = customLabel && safe.process ? `${safe.label} · ${activity}` : activity
+  const detail = (customLabel || topic) && safe.process ? `${safe.label} · ${activity}` : activity
   return { name, detail }
 }
 

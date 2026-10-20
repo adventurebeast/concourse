@@ -1,4 +1,4 @@
-import { ipcMain, app } from 'electron'
+import { ipcMain, app, dialog, BrowserWindow } from 'electron'
 import os from 'os'
 import fs from 'fs'
 import path from 'path'
@@ -9,6 +9,8 @@ import { extractCwds, validateTerminalCwd } from './terminal-metadata.js'
 import { contextForTerminal, readProcessSnapshot } from './terminal-process.js'
 import { classifyProcessName, processContext } from '../shared/terminal-process.js'
 import { getRaw } from './settings.js'
+import { createChatTitles, transcriptRoots } from './chat-title-service.js'
+import { validateTranscript } from './chat-transcript.js'
 
 // Private, per-app directory for the generated shell rc/init files. We write them
 // under userData (not the world-readable os.tmpdir()) with 0o700 so another local
@@ -296,6 +298,7 @@ export function registerPty(ctx) {
   // is routed back to exactly the window that created it, and a closing window only
   // tears down its own shells.
   const terminals = new Map() // "<wcId>:<id>" -> { term, wcId }
+  const chatTitles = createChatTitles()
   const tkey = (wcId, id) => `${wcId}:${id}`
   let contextTimer = null
   let contextPolling = false
@@ -314,6 +317,7 @@ export function registerPty(ctx) {
     const entries = [...terminals.values()]
     try {
       const rows = await readProcessSnapshot(entries)
+      void chatTitles.poll([...terminals.values()], rows).catch(() => {})
       for (const entry of entries) {
         // Exit/kill/recreation may have happened while ps was running.
         if (terminals.get(tkey(entry.wcId, entry.id)) !== entry) continue
@@ -339,7 +343,7 @@ export function registerPty(ctx) {
   const hostShell = resolveShell()
   const hasCustomPrompt = isWinHost ? false : userHasCustomPrompt(hostShell)
 
-  ipcMain.on('term:create', async (_e, { id, cwd }) => {
+  ipcMain.on('term:create', async (_e, { id, cwd, titlePaused }) => {
     const wc = _e.sender
     const wcId = wc.id
     const isWin = os.platform() === 'win32'
@@ -420,7 +424,7 @@ export function registerPty(ctx) {
       env
     })
 
-    const entry = { term, wcId, wc, id, lastContext: null }
+    const entry = { term, wcId, wc, id, lastContext: null, titlePaused: titlePaused === true }
 
     // Route output back to the window that created this shell. Guard against a
     // destroyed WebContents (the window closed while the PTY was still draining).
@@ -472,6 +476,7 @@ export function registerPty(ctx) {
       }
     })
     term.onExit((e) => {
+      chatTitles.close(entry)
       entry.stopMetadata()
       // Forward the exit code so the renderer can tell a clean finish (0) from a
       // failure (non-zero) — Pulse maps that to its done/error state.
@@ -498,6 +503,40 @@ export function registerPty(ctx) {
     if (entry) entry.term.write(data)
   })
 
+  ipcMain.handle('term:link-chat', async (event, { id }) => {
+    const entry = terminals.get(tkey(event.sender.id, id))
+    if (!entry) return 'unavailable'
+    if (getRaw('terminal.autoTitles') !== true) return 'disabled'
+    const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: 'Link this tab to its Codex or Claude chat transcript',
+      defaultPath: transcriptRoots()[0].path,
+      properties: ['openFile', 'showHiddenFiles'],
+      filters: [{ name: 'Chat transcript', extensions: ['jsonl'] }]
+    })
+    if (result.canceled) return 'canceled'
+    if (terminals.get(tkey(event.sender.id, id)) !== entry) return 'unavailable'
+    const binding = await validateTranscript(result.filePaths[0], transcriptRoots())
+    if (!binding) return 'unsupported'
+    if (terminals.get(tkey(event.sender.id, id)) !== entry) return 'unavailable'
+    chatTitles.pause(entry, false)
+    chatTitles.bind(entry, binding, true)
+    void pollContext()
+    return 'linked'
+  })
+
+  ipcMain.on('term:title-paused', (event, { id, paused }) => {
+    const entry = terminals.get(tkey(event.sender.id, id))
+    if (entry) chatTitles.pause(entry, paused === true)
+  })
+
+  ipcMain.on('term:unlink-chat', (event, { id }) => {
+    const entry = terminals.get(tkey(event.sender.id, id))
+    if (entry) {
+      chatTitles.clear(entry)
+      chatTitles.pause(entry, true)
+    }
+  })
+
   ipcMain.on('term:resize', (_e, { id, cols, rows }) => {
     const entry = terminals.get(tkey(_e.sender.id, id))
     if (entry) entry.term.resize(cols, rows)
@@ -508,6 +547,7 @@ export function registerPty(ctx) {
     const entry = terminals.get(key)
     if (entry) {
       entry.stopMetadata()
+      chatTitles.close(entry)
       entry.term.kill()
     }
     terminals.delete(key)
@@ -520,6 +560,7 @@ export function registerPty(ctx) {
     for (const [key, entry] of terminals) {
       if (entry.wcId !== wcId) continue
       entry.stopMetadata()
+      chatTitles.close(entry)
       entry.term.kill()
       terminals.delete(key)
     }

@@ -102,3 +102,25 @@ export function readProcessSnapshot(terminals, platform = process.platform) {
     )
   }).catch(() => null) // Sandbox/OS policies can also make execFile throw synchronously.
 }
+
+export function foregroundAgentPid(rows, shellPid) {
+  const shell = rows.find((row) => row.pid === shellPid)
+  if (!shell || shell.foreground <= 0) return null
+  const foreground = rows.filter((row) => row.tty === shell.tty && row.group === shell.foreground)
+  const leader = foreground.find((row) => row.pid === shell.foreground)
+  if (!leader) return null
+  const pending = [leader]
+  const seen = new Set()
+  const agents = []
+  while (pending.length) {
+    const row = pending.pop()
+    if (seen.has(row.pid)) continue
+    seen.add(row.pid)
+    const kind = processContext(row.process).kind
+    if (kind === 'agent') agents.push(row)
+    else if (kind === 'shell' || AGENT_WRAPPERS.has(row.process)) {
+      pending.push(...foreground.filter((child) => child.parent === row.pid))
+    }
+  }
+  return agents.length === 1 && ['codex', 'claude'].includes(agents[0].process) ? agents[0] : null
+}

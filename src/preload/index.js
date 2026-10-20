@@ -130,6 +130,14 @@ contextBridge.exposeInMainWorld('api', {
     input: (id, data) => ipcRenderer.send('term:input', { id, data }),
     resize: (id, cols, rows) => ipcRenderer.send('term:resize', { id, cols, rows }),
     kill: (id) => ipcRenderer.send('term:kill', { id }),
+    linkChat: (id) => ipcRenderer.invoke('term:link-chat', { id }),
+    unlinkChat: (id) => ipcRenderer.send('term:unlink-chat', { id }),
+    pauseTitle: (id, paused) => ipcRenderer.send('term:title-paused', { id, paused }),
+    onChatTitle: (cb) => {
+      const listener = (_e, payload) => cb(payload)
+      ipcRenderer.on('term:chat-title', listener)
+      return () => ipcRenderer.removeListener('term:chat-title', listener)
+    },
     onData: (cb) => ipcRenderer.on('term:data', (_e, payload) => cb(payload)),
     onExit: (cb) => ipcRenderer.on('term:exit', (_e, payload) => cb(payload)),
     // Cwd is explicit shell-integration metadata used only for session placement.
