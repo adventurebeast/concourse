@@ -16,9 +16,19 @@
 .welcome-card {
   width: 420px;
   max-width: 80%;
+  max-height: calc(100% - 32px);
   display: flex;
   flex-direction: column;
   gap: 26px;
+}
+
+.welcome-card > * {
+  flex-shrink: 0;
+}
+
+.welcome-card > .welcome-section:last-child {
+  flex-shrink: 1;
+  min-height: 0;
 }
 
 .welcome-brand {
@@ -43,7 +53,7 @@
    it's tuned for SF Mono / Menlo. */
 .welcome-ascii {
   margin: 0 0 2px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: clamp(11px, 2.6vw, 14px);
   line-height: 1;
   letter-spacing: 0;
@@ -64,8 +74,12 @@
   animation: welcome-sheen 4.5s linear infinite;
 }
 @keyframes welcome-sheen {
-  from { background-position: 160% 0; }
-  to   { background-position: -160% 0; }
+  from {
+    background-position: 160% 0;
+  }
+  to {
+    background-position: -160% 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .welcome-ascii {
@@ -150,9 +164,9 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  /* Scroll back through the full recents history. Capped to the viewport so a
-     long list never pushes the centered welcome card off small windows. */
-  max-height: min(360px, 42vh);
+  /* Show at most eight rows; keep the rest of the history scrollable. */
+  max-height: 231px;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -162,6 +176,7 @@
   align-items: center;
   gap: 8px;
   height: 28px;
+  flex-shrink: 0;
   padding: 0 8px;
   border: none;
   border-radius: 5px;

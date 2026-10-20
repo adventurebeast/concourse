@@ -170,6 +170,17 @@
 }
 
 /* ---- Clean / empty state ---- */
+.scm-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
 .scm-clean {
   padding-top: 6px;
 }

@@ -32,7 +32,11 @@ export function createGit({ onOpenDiff, onStatus } = {}) {
   const body = document.getElementById('scm-body')
   // Track which groups are collapsed across refreshes.
   const collapsed = { staged: false, changes: false }
+  const pages = { staged: 0, changes: 0 }
+  const pageSize = 200
   let lastStatus = { isRepo: false }
+  let refreshing = null
+  let refreshAgain = false
 
   // ---- Persistent commit UI (built once, re-parented on every render) -------
   const commitBox = document.createElement('div')
@@ -291,7 +295,38 @@ export function createGit({ onOpenDiff, onStatus } = {}) {
     list.className = 'scm-list'
     if (collapsed[key]) list.hidden = true
 
-    for (const item of items) list.appendChild(makeRow(item, isStaged))
+    // Generated datasets can contain tens of thousands of changed files. Keep
+    // the DOM bounded even when Source Control is hidden or refreshed repeatedly.
+    const pageCount = Math.max(1, Math.ceil(items.length / pageSize))
+    pages[key] = Math.min(pages[key], pageCount - 1)
+    const start = pages[key] * pageSize
+    for (const item of items.slice(start, start + pageSize)) {
+      list.appendChild(makeRow(item, isStaged))
+    }
+    if (pageCount > 1) {
+      const pager = document.createElement('div')
+      pager.className = 'scm-pagination'
+      const previous = document.createElement('button')
+      previous.className = 'btn'
+      previous.textContent = 'Previous'
+      previous.disabled = pages[key] === 0
+      const next = document.createElement('button')
+      next.className = 'btn'
+      next.textContent = 'Next'
+      next.disabled = pages[key] === pageCount - 1
+      const label = document.createElement('span')
+      label.textContent = `${start + 1}–${Math.min(start + pageSize, items.length)} of ${items.length}`
+      previous.addEventListener('click', () => {
+        pages[key]--
+        render(lastStatus)
+      })
+      next.addEventListener('click', () => {
+        pages[key]++
+        render(lastStatus)
+      })
+      pager.append(previous, label, next)
+      list.appendChild(pager)
+    }
 
     header.addEventListener('click', () => {
       collapsed[key] = !collapsed[key]
@@ -393,16 +428,26 @@ export function createGit({ onOpenDiff, onStatus } = {}) {
   }
 
   // ---- Public refresh -------------------------------------------------------
-  async function refresh() {
-    let status
-    try {
-      status = await api.git.status()
-    } catch {
-      status = { isRepo: false }
-    }
-    lastStatus = status || { isRepo: false }
-    render(lastStatus)
-    if (onStatus) onStatus(lastStatus) // let the beginner context line track repo/branch
+  function refresh() {
+    refreshAgain = true
+    if (refreshing) return refreshing
+    refreshing = (async () => {
+      do {
+        refreshAgain = false
+        let status
+        try {
+          status = await api.git.status()
+        } catch {
+          status = { isRepo: false }
+        }
+        lastStatus = status || { isRepo: false }
+        render(lastStatus)
+        if (onStatus) onStatus(lastStatus)
+      } while (refreshAgain)
+    })().finally(() => {
+      refreshing = null
+    })
+    return refreshing
   }
 
   return { refresh }
