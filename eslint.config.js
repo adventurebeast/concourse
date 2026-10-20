@@ -1,21 +1,29 @@
-// Lean ESLint flat config — no preset dependency. Prettier owns formatting, so
-// style rules stay off here; this layer only catches genuine correctness smells
-// (duplicate keys, unreachable code, bad typeof, self-assignment, …). no-undef is
-// off because the bundler resolves globals across the main/preload/renderer split
-// and maintaining a globals allow-list buys little for a single-team codebase.
 export default [
   {
     files: ['src/**/*.js'],
     languageOptions: {
       ecmaVersion: 'latest',
-      sourceType: 'module'
+      sourceType: 'module',
+      globals: Object.fromEntries(
+        [
+          'URL',
+          'fetch',
+          'AbortController',
+          'setTimeout',
+          'clearTimeout',
+          'setInterval',
+          'clearInterval',
+          'console',
+          'TextDecoder'
+        ].map((name) => [name, 'readonly'])
+      )
     },
     rules: {
       'no-unused-vars': [
         'warn',
         { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true, varsIgnorePattern: '^_' }
       ],
-      'no-undef': 'off',
+      'no-undef': 'error',
       'no-empty': ['warn', { allowEmptyCatch: true }],
       'no-constant-condition': ['error', { checkLoops: false }],
       'no-dupe-keys': 'error',
@@ -30,6 +38,35 @@ export default [
       'use-isnan': 'error',
       'valid-typeof': 'error',
       'no-fallthrough': 'error'
+    }
+  },
+  {
+    files: ['src/main/**/*.js', 'src/preload/**/*.js'],
+    languageOptions: {
+      globals: { process: 'readonly', Buffer: 'readonly', setImmediate: 'readonly' }
+    }
+  },
+  {
+    files: ['src/renderer/**/*.js'],
+    languageOptions: {
+      globals: Object.fromEntries(
+        [
+          'document',
+          'self',
+          'window',
+          'CSS',
+          'navigator',
+          'Notification',
+          'localStorage',
+          'URLSearchParams',
+          'location',
+          'IntersectionObserver',
+          'atob',
+          'requestAnimationFrame',
+          'ResizeObserver',
+          'matchMedia'
+        ].map((name) => [name, 'readonly'])
+      )
     }
   },
   {

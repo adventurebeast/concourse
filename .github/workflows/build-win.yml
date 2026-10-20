@@ -33,6 +33,8 @@ jobs:
       # node-pty against this Electron for Windows/x64.
       - name: Install
         run: npm ci
+      - name: Preflight
+        run: npm run preflight
       # Vendor the Windows llama.cpp runtime (llama-server.exe + .dll siblings) into
       # build/bin. Non-fatal if it fails — the app just ships without bundled Pulse.
       - name: Vendor llama runtime
