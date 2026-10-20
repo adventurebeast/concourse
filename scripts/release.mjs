@@ -29,6 +29,10 @@ const noLaunch = args.includes('--no-launch')
 const notesArg = args.indexOf('--notes')
 const notesFile = notesArg !== -1 ? args[notesArg + 1] : null
 
+if (notesArg !== -1 && (!notesFile || notesFile.startsWith('--'))) {
+  throw new Error('--notes requires a file path')
+}
+
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 const version = pkg.version
 const tag = `v${version}`
@@ -83,7 +87,9 @@ if (!dryRun) {
 
 // A dry run only previews the tag/notes, so it tolerates missing auth/secrets.
 if (!dryRun && run('gh', ['auth', 'status']) === null) {
-  skipPublicRelease('GitHub CLI is not authenticated. Run `gh auth login` when you want to publish.')
+  skipPublicRelease(
+    'GitHub CLI is not authenticated. Run `gh auth login` when you want to publish.'
+  )
 }
 if (!dryRun) {
   const configured = run('gh', ['secret', 'list', '--json', 'name', '-q', '.[].name'])
@@ -102,11 +108,35 @@ if (!dryRun) {
 // We ask gh (the source of truth for releases) rather than local git tags, which
 // can lag behind since gh creates the tags server-side. Fetch it locally so the
 // changelog range below resolves; if any of this fails we just skip the changelog.
+function requireReleaseCommit() {
+  const status = run('git', ['status', '--porcelain'])
+  if (status === null) die('Cannot verify the working tree; public release stopped.')
+  if (status)
+    die('Commit the reviewed changes before publishing so the release matches the local build.')
+  const commit = run('git', ['rev-parse', 'HEAD'])
+  if (!commit) die('Cannot determine the release commit.')
+  return commit
+}
+
+const releaseCommit = dryRun ? null : requireReleaseCommit()
+
 function previousTag() {
-  const list = run('gh', ['release', 'list', '--limit', '30', '--json', 'tagName', '-q', '.[].tagName'])
+  const list = run('gh', [
+    'release',
+    'list',
+    '--limit',
+    '30',
+    '--json',
+    'tagName',
+    '-q',
+    '.[].tagName'
+  ])
   if (!list) return null
-  const prev = list.split('\n').map((s) => s.trim()).filter((t) => t && t !== tag)[0]
-  if (prev) run('git', ['fetch', '--quiet', 'origin', 'tag', prev]) // best-effort; ok if it already exists
+  const prev = list
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((t) => t && t !== tag)[0]
+  if (prev && !dryRun) run('git', ['fetch', '--quiet', 'origin', 'tag', prev])
   return prev || null
 }
 
@@ -124,10 +154,9 @@ function changelogSince(prev) {
 const prev = previousTag()
 const sinceLabel = prev ? `since ${prev.replace(/^v/, '')}` : ''
 
-const body =
-  notesFile
-    ? readFileSync(notesFile, 'utf8')
-    : `**Concourse** — a lightweight, ultrafast, open-source IDE for driving a fleet of CLI coding agents (Claude Code, Codex, and any terminal-native agent) from one workbench.
+const body = notesFile
+  ? readFileSync(notesFile, 'utf8')
+  : `**Concourse** — a lightweight, ultrafast, open-source IDE for driving a fleet of CLI coding agents (Claude Code, Codex, and any terminal-native agent) from one workbench.
 
 > ⚠️ **Developer beta.** Apple Silicon (M-series) Macs and 64-bit Windows. macOS builds are Developer ID-signed, Apple-notarized, and Gatekeeper-verified by CI before upload. Windows builds are not yet code-signed, so SmartScreen may warn on first launch. On an Intel Mac, run from source (see the README).
 
@@ -164,16 +193,32 @@ const exists = run('gh', ['release', 'view', tag]) !== null
 
 if (exists) {
   console.log(`↻ Release ${tag} exists — updating notes…`)
-  if (run('gh', ['release', 'edit', tag, '--title', title, '--notes-file', bodyFile], { capture: false }) === null)
+  if (
+    run('gh', ['release', 'edit', tag, '--title', title, '--notes-file', bodyFile], {
+      capture: false
+    }) === null
+  )
     die(`Failed to update release ${tag}.`)
 } else {
   console.log(`↑ Creating release ${tag}…`)
-  const create = ['release', 'create', tag, '--title', title, '--notes-file', bodyFile]
+  const create = [
+    'release',
+    'create',
+    tag,
+    '--target',
+    releaseCommit,
+    '--title',
+    title,
+    '--notes-file',
+    bodyFile
+  ]
   if (draft) create.push('--draft')
   if (run('gh', create, { capture: false }) === null) die(`Failed to create release ${tag}.`)
 }
 
 const url = run('gh', ['release', 'view', tag, '--json', 'url', '-q', '.url']) || ''
-console.log(`\n✓ ${draft && !exists ? 'Draft ' : ''}Release ${tag} created; native CI artifacts are pending`)
+console.log(
+  `\n✓ ${draft && !exists ? 'Draft ' : ''}Release ${tag} created; native CI artifacts are pending`
+)
 if (url) console.log(`  ${url}`)
 if (!notesFile) console.log('  (auto-generated "What\'s new" — edit on GitHub to polish.)')

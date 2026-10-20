@@ -5,7 +5,7 @@
 // deliberately invoked before every public-release attempt so /Applications never
 // remains on an older version just because CI credentials are missing.
 
-import { existsSync, readFileSync, renameSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { execFileSync } from 'child_process'
 import { fileURLToPath } from 'url'
 import path from 'path'
@@ -44,7 +44,33 @@ function bundleVersion(appPath) {
   }
 }
 
+function requireStopped() {
+  let processes
+  try {
+    processes = run('/bin/ps', ['-axo', 'comm='], { capture: true })
+  } catch {
+    throw new Error(
+      'Cannot verify that Concourse has exited; installation stopped without replacing the app.'
+    )
+  }
+  if (
+    processes
+      .split('\n')
+      .some((command) => /\.app\/Contents\/MacOS\/Concourse$/.test(command.trim()))
+  ) {
+    throw new Error(
+      'Quit all Concourse instances, then rerun this command from Terminal. Active apps cannot be replaced, including with --no-launch.'
+    )
+  }
+}
+
 if (process.platform !== 'darwin') die('this installer is only for macOS')
+
+try {
+  requireStopped()
+} catch (error) {
+  die(error.message)
+}
 
 console.log(`▶ Building local Concourse v${version}…`)
 run('npm', ['run', 'preflight'])
@@ -77,11 +103,19 @@ try {
   run('xattr', ['-dr', 'com.apple.quarantine', stagingApp])
   run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', stagingApp])
   const stagedVersion = bundleVersion(stagingApp)
-  if (stagedVersion !== version) throw new Error(`staged version is ${stagedVersion}, expected ${version}`)
+  if (stagedVersion !== version)
+    throw new Error(`staged version is ${stagedVersion}, expected ${version}`)
+
+  requireStopped()
 
   if (existsSync(installedApp)) {
     const previous = bundleVersion(installedApp)
-    backup = path.join(trash, `Concourse-v${previous}-replaced-${stamp}.app`)
+    const backupDirectory = path.join(
+      trash,
+      `Concourse-v${previous}-replaced-${stamp}-${process.pid}`
+    )
+    mkdirSync(backupDirectory)
+    backup = path.join(backupDirectory, 'Concourse.app')
     renameSync(installedApp, backup)
     console.log(`↻ Previous local app moved to ${backup}`)
   }
@@ -89,7 +123,8 @@ try {
   renameSync(stagingApp, installedApp)
   run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', installedApp])
   const installedVersion = bundleVersion(installedApp)
-  if (installedVersion !== version) throw new Error(`installed version is ${installedVersion}, expected ${version}`)
+  if (installedVersion !== version)
+    throw new Error(`installed version is ${installedVersion}, expected ${version}`)
 } catch (error) {
   // Preserve failed copies in Trash and restore the previous known-good app.
   if (backup && existsSync(installedApp)) {
@@ -102,27 +137,9 @@ try {
   die(error?.message || error)
 }
 
-// Launch only when no normal installed instance is already running. Replacing an
-// app bundle does not replace already-loaded processes; auto-killing them could
-// terminate live terminals/agents, so a running old instance gets a clear restart
-// instruction instead.
-let running = false
-try {
-  const pids = run('pgrep', ['-f', '^/Applications/Concourse\\.app/Contents/MacOS/Concourse( |$)'], {
-    capture: true
-  })
-  running = Boolean(pids.trim())
-} catch {
-  running = false
-}
-
 if (noLaunch) {
   console.log(`\n✓ Concourse v${version} installed and verified at ${installedApp}`)
-  console.log('  App launch skipped (--no-launch). Existing windows and agents were left running.')
-  console.log('  Reopen Concourse when your work is finished to load this version.')
-} else if (running) {
-  console.log(`\n✓ Concourse v${version} installed and verified at ${installedApp}`)
-  console.log('  Quit every currently running Concourse window, then reopen it to load this version.')
+  console.log('  App launch skipped (--no-launch). Open Concourse when ready.')
 } else {
   run('open', [installedApp])
   console.log(`\n✓ Concourse v${version} installed, verified, and launched from ${installedApp}`)

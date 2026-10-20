@@ -22,10 +22,8 @@ jobs:
       # binary, so a native toolchain on the runner isn't required.
       - name: Install
         run: npm ci --ignore-scripts
-      - name: Lint
-        run: npm run lint
-      - name: Test
-        run: npm test
+      - name: Preflight
+        run: npm run preflight
 
 # Native build/publish jobs live in build-mac.yml and build-win.yml. This workflow
 # is the fast PR gate: lint + the unit-test safety net.

@@ -65,7 +65,7 @@ npm run install:local  # rebuild, verify, and replace /Applications/Concourse.ap
 npm run release        # do the same local install, then publish only when signing credentials exist
 ```
 
-The local installer stages and verifies the complete app before replacing the existing bundle. It moves the previous app to Trash, clears quarantine from the new local build, and launches it unless Concourse is already running. A running instance is never terminated because it may contain active terminals; quit and reopen it to load the new build. Local ad-hoc signing is for this Mac only—public downloads are produced separately by the signed and notarized CI workflow.
+Quit Concourse and run the installer from Terminal. Installation stops if any Concourse instance is running or its process state cannot be checked, including with `--no-launch`. The installer verifies a staged copy and checks again before replacing the app. The previous bundle is preserved as `Concourse.app` inside a dated Trash folder for rollback. The new app launches unless `--no-launch` is supplied. Local ad-hoc signing is for this Mac only—public downloads are produced separately by the signed and notarized CI workflow.
 
 > **macOS native builds:** node-pty compiles C++. If `npm install` fails with `'functional' file not found`, your Command Line Tools are incomplete — point the toolchain at full Xcode:
 > ```bash
