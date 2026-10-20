@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import electron from 'electron'
+import http from 'node:http'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const fixture = fs.realpathSync(
@@ -19,6 +20,51 @@ const secondWorkspace = path.join(fixture, 'second-workspace')
 const profileBase = path.join(fixture, 'profile')
 const profile = profileBase + '-dev'
 const logs = path.join(fixture, 'logs')
+const chatHome = path.join(fixture, 'claude-home')
+const chatDir = path.join(chatHome, 'projects', 'fixture')
+fs.mkdirSync(chatDir, { recursive: true })
+const transcript = path.join(chatDir, randomUUID() + '.jsonl')
+fs.writeFileSync(
+  transcript,
+  [
+    { type: 'user', message: { role: 'user', content: 'Repair checkout discounts for bundles.' } },
+    {
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'I will fix checkout.' },
+          { type: 'tool_use', input: 'TOOL_CANARY_EXCLUDED' }
+        ]
+      }
+    }
+  ]
+    .map((value) => JSON.stringify(value))
+    .join('\n') + '\n'
+)
+const titleRequests = []
+const titleServer = http.createServer(async (request, response) => {
+  let body = ''
+  for await (const chunk of request) body += chunk
+  titleRequests.push(JSON.parse(body))
+  response.setHeader('Content-Type', 'application/json')
+  response.end(
+    JSON.stringify({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              title: 'Checkout Fix',
+              summary: 'Repair bundle checkout discounts.'
+            })
+          }
+        }
+      ]
+    })
+  )
+})
+await new Promise((resolve) => titleServer.listen(0, '127.0.0.1', resolve))
+titleServer.unref()
 for (const dir of [
   workspace,
   secondWorkspace,
@@ -43,6 +89,8 @@ fs.writeFileSync(
       'appearance.startup': 'last-project',
       'general.confirmQuit': false,
       'terminal.confirmClose': false,
+      'terminal.autoTitles': false,
+      'pulse.baseUrl': `http://127.0.0.1:${titleServer.address().port}/v1`,
       'pulse.provider': 'off',
       'pulse.localAutostart': false,
       'terminal.shell': 'custom',
@@ -58,8 +106,7 @@ fs.writeFileSync(
 // A tiny native executable exercises real OS identity and awaiting detection
 // without starting any actual AI agent or contacting a model provider.
 execFileSync('/usr/bin/cc', ['-x', 'c', '-', '-o', path.join(workspace, 'claude')], {
-  input:
-    '#include <stdio.h>\n#include <unistd.h>\nint main(void) { for(int i=0;i<20;i++){printf("Fixture agent step %d\\n",i);fflush(stdout);usleep(150000);} printf("Continue? [y/N] ");fflush(stdout);getchar();return 0; }\n'
+  input: `#include <stdio.h>\n#include <unistd.h>\nint main(void) { FILE *chat=fopen(${JSON.stringify(transcript)},"r"); for(int i=0;i<20;i++){printf("Fixture agent step %d\\n",i);fflush(stdout);usleep(150000);} printf("Continue? [y/N] ");fflush(stdout);getchar();if(chat)fclose(chat);return 0; }\n`
 })
 const config = {
   repo,
@@ -110,8 +157,7 @@ async function runInElectron(config, phase) {
     wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
   }
   const input = async (value) => {
-    await wc.insertText(value)
-    key('Return')
+    await evaluate(`window.api.term.input('term-1', ${JSON.stringify(value + '\r')})`)
     await sleep(100)
   }
   const focusTerminal = () =>
@@ -142,19 +188,10 @@ async function runInElectron(config, phase) {
     'Automatic shell name unavailable'
   )
   if (phase === 2) {
-    assert.equal(
-      await evaluate(firstLabel),
-      'Release agent',
-      'Explicit name did not survive restart'
-    )
-    await until(
-      `!!document.querySelector('.pane-launcher')`,
-      'Agent resume card did not survive restart'
-    )
-    const text = await evaluate(`document.querySelector('.pane-launcher').textContent`)
-    assert.ok(text.includes('claude --continue'), 'Resume card did not use a fixed agent command')
-    assert.ok(!text.includes(config.secret), 'Secret reached resume card')
-    record('restart preserves explicit name and fixed agent resume card')
+    assert.equal(await evaluate(`document.querySelectorAll('.term-tab-label').length`), 1)
+    assert.equal(await evaluate(firstLabel), 'Bash · 1')
+    assert.equal(await evaluate(`!!document.querySelector('.pane-launcher')`), false)
+    record('restart opens one fresh terminal without a resume prompt')
   } else {
     record('fresh shell gets automatic Bash identity')
     await focusTerminal()
@@ -186,9 +223,27 @@ async function runInElectron(config, phase) {
     record(
       'typed agent gets Claude identity, working Pulse, and awaiting state without argument capture'
     )
+    await evaluate(`window.api.settings.set('terminal.autoTitles', true)`)
+    await until(
+      `${firstLabel} === 'Checkout Fix'`,
+      'Owned transcript did not generate an automatic title'
+    )
+    record('owned transcript discovery through local model transport updates the tab')
     await input('y')
     await until(`${firstLabel} === 'Bash · 1'`, 'Agent exit did not restore shell identity')
     record('agent exit restores shell identity')
+
+    wc.send('term:chat-title', { id: 'term-1', title: 'Checkout Fix' })
+    await until(`${firstLabel} === 'Checkout Fix'`, 'Chat title did not reach the tab')
+    assert.ok((await evaluate(headerSnapshot)).labels.includes('Checkout Fix'))
+    await rename('.term-tab-label', 'Pinned Name')
+    wc.send('term:chat-title', { id: 'term-1', title: 'Weather Dashboard' })
+    await sleep(100)
+    assert.equal(await evaluate(firstLabel), 'Pinned Name', 'Generated title replaced manual name')
+    wc.send('term:chat-title', { id: 'term-1', title: '<script>secret</script>' })
+    await sleep(100)
+    assert.equal(await evaluate(firstLabel), 'Pinned Name')
+    record('chat titles update headers, reject malformed labels, and preserve manual names')
 
     await rename('.term-tab-label', 'Planning')
     assert.equal(await evaluate(firstLabel), 'Planning')
@@ -382,6 +437,8 @@ for (const phase of [1, 2]) {
     HISTFILE: '/dev/null',
     BASH_SILENCE_DEPRECATION_WARNING: '1'
   }
+  env.CLAUDE_CONFIG_DIR = chatHome
+  delete env.CONCOURSE_PULSE_BASE_URL
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
   delete env.BASH_ENV
@@ -414,6 +471,16 @@ for (const file of [
 const checks = [1, 2].flatMap(
   (phase) => JSON.parse(fs.readFileSync(path.join(fixture, `phase-${phase}.json`))).checks
 )
+titleServer.close()
+if (titleRequests.length !== 1)
+  throw new Error('Expected one title request; unchanged or manually named chats must stay idle')
+const titleInput = JSON.stringify(titleRequests[0])
+if (
+  !titleInput.includes('Repair checkout discounts') ||
+  titleInput.includes('TOOL_CANARY_EXCLUDED') ||
+  titleInput.includes(config.secret)
+)
+  throw new Error('Title request did not preserve the conversation-only boundary')
 console.log(
   JSON.stringify(
     {
