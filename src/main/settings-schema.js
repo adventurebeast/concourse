@@ -248,6 +248,18 @@ export const SETTINGS_GROUPS = [
         placeholder: 'Menlo, Consolas, monospace'
       },
       {
+        key: 'terminal.linkActivation',
+        label: 'Open Terminal Links',
+        description:
+          'Choose how web links and file references open. Right-click a link to open or copy it.',
+        type: 'enum',
+        default: 'modifier',
+        options: [
+          { value: 'modifier', label: 'Command-click (Mac) or Ctrl-click' },
+          { value: 'click', label: 'Single click' }
+        ]
+      },
+      {
         key: 'terminal.cursorBlink',
         label: 'Cursor Blink',
         description: 'Blink the terminal cursor.',

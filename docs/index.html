@@ -358,11 +358,10 @@
     <ol style="color:var(--text-dim);max-width:720px">
       <li>Download the latest <code>Concourse-&lt;version&gt;-arm64.dmg</code> from <a href="https://github.com/adventurebeast/concourse/releases/latest">Releases</a>.</li>
       <li>Open the DMG and drag <strong>Concourse</strong> into <strong>Applications</strong>.</li>
-      <li>This beta isn't signed/notarized by Apple yet, so clear the download quarantine once:</li>
+      <li>Open <strong>Concourse</strong> from Applications.</li>
     </ol>
-    <pre>xattr -dr com.apple.quarantine /Applications/Concourse.app</pre>
     <div class="callout">
-      <strong>Why the extra step?</strong> A signed, notarized build — where it just opens on double-click — is coming for the public 1.0. Until then, right-click → <strong>Open</strong> works too.
+      Public macOS downloads require Developer ID signing and Apple notarization. If a release has no DMG attached, use the source instructions below while an installer is unavailable.
     </div>
     <p class="lead" style="margin-top:28px">Prefer to run from source?</p>
     <pre>git clone https://github.com/adventurebeast/concourse.git

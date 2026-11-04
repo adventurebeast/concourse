@@ -1,6 +1,6 @@
 {
   "name": "concourse",
-  "version": "0.0.43",
+  "version": "0.0.44",
   "description": "A lightweight, ultrafast IDE built for driving AI coding agents.",
   "main": "./out/main/index.js",
   "type": "module",
@@ -26,7 +26,7 @@
     "pack": "npm run preflight && npm run fetch:llama && npm run clean && electron-vite build && electron-builder --mac --dir",
     "dist:win": "npm run preflight && npm run fetch:llama && npm run clean && electron-vite build && electron-builder --win",
     "pack:win": "npm run preflight && npm run fetch:llama && npm run clean && electron-vite build && electron-builder --win --dir",
-    "release": "node scripts/release.mjs",
+    "release": "node scripts/install-local.mjs",
     "install:local": "node scripts/install-local.mjs",
     "smoke": "node scripts/smoke.mjs",
     "smoke:application": "npm run build && node scripts/application-smoke.mjs",
@@ -36,27 +36,36 @@
     "lint": "eslint src --max-warnings 0",
     "format": "prettier --write \"src/**/*.{js,css,html}\"",
     "format:check": "prettier --check \"src/**/*.{js,css,html}\"",
-    "postinstall": "electron-rebuild -f -w node-pty"
+    "postinstall": "electron-rebuild -f -w node-pty",
+    "smoke:terminal": "npm run build && node scripts/terminal-plumbing-smoke.mjs",
+    "release:prepare": "node scripts/prepare-release.mjs",
+    "release:install": "node scripts/install-local.mjs",
+    "release:publish": "node scripts/release.mjs",
+    "release:status": "node scripts/release-status.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.104.1",
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/addon-web-links": "^0.12.0",
-    "@xterm/xterm": "^5.5.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-unicode11": "0.9.0",
+    "@xterm/addon-web-links": "0.12.0",
+    "@xterm/xterm": "6.0.0",
     "electron-log": "^5.4.4",
-    "node-pty": "^1.0.0",
-    "simple-git": "^3.36.0"
+    "node-pty": "1.1.0",
+    "simple-git": "4.0.2"
   },
   "devDependencies": {
-    "@electron/rebuild": "^3.7.1",
-    "electron": "^33.0.0",
-    "electron-builder": "^26.15.3",
-    "electron-vite": "^2.3.0",
-    "eslint": "^10.5.0",
+    "@electron/rebuild": "4.2.1",
+    "electron": "45.2.1",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "eslint": "10.13.0",
     "eslint-config-prettier": "^10.1.8",
     "monaco-editor": "^0.52.0",
     "prettier": "^3.8.4",
-    "vite": "^5.4.0",
-    "vitest": "^4.1.8"
+    "vite": "8.3.5",
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "minimatch@>=9 <11": "11.0.1"
   }
 }

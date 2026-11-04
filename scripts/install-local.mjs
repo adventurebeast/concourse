@@ -1,146 +1,112 @@
 #!/usr/bin/env node
-// Build and install the current source as the one canonical local macOS app.
-// Public distribution requires Developer ID + notarization, but a local install
-// can use a complete ad-hoc signature once quarantine is removed. This script is
-// deliberately invoked before every public-release attempt so /Applications never
-// remains on an older version just because CI credentials are missing.
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { pathToFileURL } from 'node:url'
+import {
+  root,
+  candidateFile,
+  run,
+  verifyCandidate,
+  requireStopped,
+  bundleHash,
+  bundleVersion,
+  writeJson
+} from './release-state.mjs'
 
-import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
-import { execFileSync } from 'child_process'
-import { fileURLToPath } from 'url'
-import path from 'path'
-import os from 'os'
-
-const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
-const version = pkg.version
-const noLaunch = process.argv.includes('--no-launch')
-const builtApp = path.join(root, 'release', 'mac-arm64', 'Concourse.app')
-const installedApp = '/Applications/Concourse.app'
-const stagingApp = `/Applications/.Concourse-installing-${process.pid}.app`
-
-function die(message) {
-  console.error(`\n✗ local install: ${message}\n`)
-  process.exit(1)
-}
-
-function run(command, args, { capture = false } = {}) {
-  return execFileSync(command, args, {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit'
-  })
-}
-
-function bundleVersion(appPath) {
+export function installCandidate({
+  manifest = candidateFile,
+  installedApp = '/Applications/Concourse.app',
+  backupRoot = path.join(os.homedir(), '.Trash'),
+  receipt = path.join(root, 'release', 'installed.json'),
+  execute = run,
+  launch = false
+} = {}) {
+  requireStopped(execute)
+  const candidate = verifyCandidate(manifest, execute)
+  const stagingApp = path.join(
+    path.dirname(installedApp),
+    `.Concourse-installing-${process.pid}.app`
+  )
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  let backup = null
+  let replaced = false
+  if (fs.existsSync(stagingApp)) throw new Error(`A staged copy already exists: ${stagingApp}`)
   try {
-    return run(
-      '/usr/libexec/PlistBuddy',
-      ['-c', 'Print :CFBundleShortVersionString', path.join(appPath, 'Contents', 'Info.plist')],
-      { capture: true }
-    ).trim()
-  } catch {
-    return 'unknown'
+    execute('ditto', [candidate.appPath, stagingApp])
+    execute('xattr', ['-dr', 'com.apple.quarantine', stagingApp])
+    execute('codesign', ['--verify', '--deep', '--strict', stagingApp])
+    if (bundleHash(stagingApp) !== candidate.sha256)
+      throw new Error('Staged copy does not match the verified candidate.')
+    requireStopped(execute)
+    if (fs.existsSync(installedApp)) {
+      const previous = bundleVersion(installedApp, execute)
+      const directory = path.join(
+        backupRoot,
+        `Concourse-v${previous}-replaced-${stamp}-${process.pid}`
+      )
+      fs.mkdirSync(directory, { recursive: true })
+      backup = path.join(directory, 'Concourse.app')
+      fs.renameSync(installedApp, backup)
+    }
+    fs.renameSync(stagingApp, installedApp)
+    replaced = true
+    execute('codesign', ['--verify', '--deep', '--strict', installedApp])
+    if (
+      bundleVersion(installedApp, execute) !== candidate.version ||
+      bundleHash(installedApp) !== candidate.sha256
+    )
+      throw new Error('Installed app does not match the verified candidate.')
+    writeJson(receipt, {
+      version: candidate.version,
+      commit: candidate.commit,
+      sha256: candidate.sha256,
+      installedAt: new Date().toISOString(),
+      installedApp,
+      backup
+    })
+  } catch (error) {
+    fs.mkdirSync(backupRoot, { recursive: true })
+    if (replaced && fs.existsSync(installedApp))
+      fs.renameSync(
+        installedApp,
+        path.join(backupRoot, `Concourse-failed-${stamp}-${process.pid}.app`)
+      )
+    if (backup && fs.existsSync(backup) && !fs.existsSync(installedApp))
+      fs.renameSync(backup, installedApp)
+    if (fs.existsSync(stagingApp))
+      fs.renameSync(
+        stagingApp,
+        path.join(backupRoot, `Concourse-staging-${stamp}-${process.pid}.app`)
+      )
+    throw error
   }
+  console.log(
+    `INSTALLED: ${candidate.version} @ ${candidate.commit.slice(0, 12)}\nChecks: exact candidate verified\nPublished: unchanged\nRollback: ${backup || 'no previous installation'}`
+  )
+  if (launch) {
+    try {
+      execute('open', [installedApp])
+    } catch (error) {
+      console.error(`Installed successfully; automatic launch failed: ${error.message}`)
+      process.exitCode = 1
+    }
+  } else console.log('Launch: skipped; open Concourse when ready.')
+  return { candidate, backup }
 }
 
-function requireStopped() {
-  let processes
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    processes = run('/bin/ps', ['-axo', 'comm='], { capture: true })
-  } catch {
-    throw new Error(
-      'Cannot verify that Concourse has exited; installation stopped without replacing the app.'
-    )
+    if (process.platform !== 'darwin')
+      throw new Error('Local installation currently supports macOS.')
+    const args = process.argv.slice(2)
+    if (args.some((arg) => !['--launch', '--no-launch'].includes(arg)))
+      throw new Error('Use --launch to open the installed app, or omit it to leave the app closed.')
+    if (args.includes('--launch') && args.includes('--no-launch'))
+      throw new Error('Choose either --launch or --no-launch.')
+    installCandidate({ launch: args.includes('--launch') })
+  } catch (error) {
+    console.error(`Installation stopped: ${error.message}`)
+    process.exitCode = 1
   }
-  if (
-    processes
-      .split('\n')
-      .some((command) => /\.app\/Contents\/MacOS\/Concourse$/.test(command.trim()))
-  ) {
-    throw new Error(
-      'Quit all Concourse instances, then rerun this command from Terminal. Active apps cannot be replaced, including with --no-launch.'
-    )
-  }
-}
-
-if (process.platform !== 'darwin') die('this installer is only for macOS')
-
-try {
-  requireStopped()
-} catch (error) {
-  die(error.message)
-}
-
-console.log(`▶ Building local Concourse v${version}…`)
-run('npm', ['run', 'preflight'])
-run('npm', ['run', 'fetch:llama'])
-run('npm', ['run', 'clean'])
-run('npm', ['run', 'build'])
-run('npx', [
-  'electron-builder',
-  '--mac',
-  '--dir',
-  '--publish',
-  'never',
-  '--config.mac.identity=-',
-  '--config.mac.notarize=false'
-])
-
-if (!existsSync(builtApp)) die(`builder did not produce ${builtApp}`)
-run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', builtApp])
-if (bundleVersion(builtApp) !== version) {
-  die(`built bundle version is ${bundleVersion(builtApp)}, expected ${version}`)
-}
-
-const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '-').replace('Z', '')
-const trash = path.join(os.homedir(), '.Trash')
-let backup = null
-try {
-  // Verify a complete staged copy before touching the currently installed app.
-  if (existsSync(stagingApp)) throw new Error(`staging path already exists: ${stagingApp}`)
-  run('ditto', [builtApp, stagingApp])
-  run('xattr', ['-dr', 'com.apple.quarantine', stagingApp])
-  run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', stagingApp])
-  const stagedVersion = bundleVersion(stagingApp)
-  if (stagedVersion !== version)
-    throw new Error(`staged version is ${stagedVersion}, expected ${version}`)
-
-  requireStopped()
-
-  if (existsSync(installedApp)) {
-    const previous = bundleVersion(installedApp)
-    const backupDirectory = path.join(
-      trash,
-      `Concourse-v${previous}-replaced-${stamp}-${process.pid}`
-    )
-    mkdirSync(backupDirectory)
-    backup = path.join(backupDirectory, 'Concourse.app')
-    renameSync(installedApp, backup)
-    console.log(`↻ Previous local app moved to ${backup}`)
-  }
-
-  renameSync(stagingApp, installedApp)
-  run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', installedApp])
-  const installedVersion = bundleVersion(installedApp)
-  if (installedVersion !== version)
-    throw new Error(`installed version is ${installedVersion}, expected ${version}`)
-} catch (error) {
-  // Preserve failed copies in Trash and restore the previous known-good app.
-  if (backup && existsSync(installedApp)) {
-    renameSync(installedApp, path.join(trash, `Concourse-failed-install-${stamp}.app`))
-  }
-  if (backup && existsSync(backup) && !existsSync(installedApp)) renameSync(backup, installedApp)
-  if (existsSync(stagingApp)) {
-    renameSync(stagingApp, path.join(trash, `Concourse-failed-staging-${stamp}.app`))
-  }
-  die(error?.message || error)
-}
-
-if (noLaunch) {
-  console.log(`\n✓ Concourse v${version} installed and verified at ${installedApp}`)
-  console.log('  App launch skipped (--no-launch). Open Concourse when ready.')
-} else {
-  run('open', [installedApp])
-  console.log(`\n✓ Concourse v${version} installed, verified, and launched from ${installedApp}`)
 }

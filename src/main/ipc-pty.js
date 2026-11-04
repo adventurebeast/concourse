@@ -11,6 +11,7 @@ import { classifyProcessName, processContext } from '../shared/terminal-process.
 import { getRaw } from './settings.js'
 import { createChatTitles, transcriptRoots } from './chat-title-service.js'
 import { validateTranscript } from './chat-transcript.js'
+import { createTerminalFlowControl } from './terminal-flow-control.js'
 
 // Private, per-app directory for the generated shell rc/init files. We write them
 // under userData (not the world-readable os.tmpdir()) with 0o700 so another local
@@ -298,6 +299,14 @@ export function registerPty(ctx) {
   // is routed back to exactly the window that created it, and a closing window only
   // tears down its own shells.
   const terminals = new Map() // "<wcId>:<id>" -> { term, wcId }
+  const starting = new Map()
+  const validSize = (cols, rows) =>
+    Number.isInteger(cols) &&
+    cols >= 2 &&
+    cols <= 1000 &&
+    Number.isInteger(rows) &&
+    rows >= 1 &&
+    rows <= 1000
   const chatTitles = createChatTitles()
   const tkey = (wcId, id) => `${wcId}:${id}`
   let contextTimer = null
@@ -343,9 +352,13 @@ export function registerPty(ctx) {
   const hostShell = resolveShell()
   const hasCustomPrompt = isWinHost ? false : userHasCustomPrompt(hostShell)
 
-  ipcMain.on('term:create', async (_e, { id, cwd, titlePaused }) => {
+  ipcMain.on('term:create', async (_e, { id, cwd, titlePaused, cols, rows }) => {
     const wc = _e.sender
     const wcId = wc.id
+    const key = tkey(wcId, id)
+    if (terminals.has(key) || starting.has(key)) return
+    const size = validSize(cols, rows) ? { cols, rows } : { cols: 80, rows: 24 }
+    starting.set(key, size)
     const isWin = os.platform() === 'win32'
     const shellPath = resolveShell()
     // Login shell (-l) so it sources the user's profile (/etc/profile, ~/.bash_profile,
@@ -361,6 +374,8 @@ export function registerPty(ctx) {
       // which lacks COLORTERM — without this, CLIs like Claude Code detect no
       // truecolor support and fall back to a dimmer palette.
       TERM: 'xterm-256color',
+      TERM_PROGRAM: 'Concourse',
+      TERM_PROGRAM_VERSION: app.getVersion(),
       COLORTERM: 'truecolor'
     }
 
@@ -396,7 +411,10 @@ export function registerPty(ctx) {
         if (setup.env) Object.assign(env, setup.env)
       }
     }
-    if (wc.isDestroyed()) return
+    if (wc.isDestroyed() || starting.get(key) !== size) {
+      if (starting.get(key) === size) starting.delete(key)
+      return
+    }
 
     // Confine the requested cwd to the workspace root so a malicious/buggy
     // renderer can't spawn a shell in an arbitrary directory outside the open
@@ -414,17 +432,37 @@ export function registerPty(ctx) {
       }
     }
 
-    const term = pty.spawn(shellPath, args, {
-      // 256-color terminfo. (The old 'xterm-color' is only 8-color.) xterm.js on
-      // the renderer side handles 256-color + truecolor fine.
-      name: 'xterm-256color',
-      cols: 80,
-      rows: 24,
-      cwd: safeCwd,
-      env
-    })
+    let term
+    try {
+      term = pty.spawn(shellPath, args, {
+        // 256-color terminfo. (The old 'xterm-color' is only 8-color.) xterm.js on
+        // the renderer side handles 256-color + truecolor fine.
+        name: 'xterm-256color',
+        cols: size.cols,
+        rows: size.rows,
+        cwd: safeCwd,
+        env
+      })
+    } catch {
+      starting.delete(key)
+      wc.send('term:data', {
+        id,
+        data: '\r\nUnable to start the terminal shell. Check Terminal settings.\r\n'
+      })
+      wc.send('term:exit', { id, exitCode: 1 })
+      return
+    }
+    starting.delete(key)
 
-    const entry = { term, wcId, wc, id, lastContext: null, titlePaused: titlePaused === true }
+    const entry = {
+      term,
+      wcId,
+      wc,
+      id,
+      lastContext: null,
+      titlePaused: titlePaused === true,
+      flow: createTerminalFlowControl(term)
+    }
 
     // Route output back to the window that created this shell. Guard against a
     // destroyed WebContents (the window closed while the PTY was still draining).
@@ -461,7 +499,10 @@ export function registerPty(ctx) {
       capBuf = ''
     }
     term.onData((data) => {
-      if (!wc.isDestroyed()) wc.send('term:data', { id, data })
+      if (!wc.isDestroyed()) {
+        entry.flow.sent(data.length)
+        wc.send('term:data', { id, data })
+      }
       try {
         const { cwds, rest } = extractCwds(capBuf + data)
         capBuf = rest
@@ -486,6 +527,7 @@ export function registerPty(ctx) {
     })
 
     terminals.set(tkey(wcId, id), entry)
+    wc.send('term:ready', { id })
     const shellKey = classifyProcessName(shellPath)
     sendContext(entry, processContext(shellKey))
     // One batched, bounded name-only query per app, regardless of pane count.
@@ -500,7 +542,11 @@ export function registerPty(ctx) {
 
   ipcMain.on('term:input', (_e, { id, data }) => {
     const entry = terminals.get(tkey(_e.sender.id, id))
-    if (entry) entry.term.write(data)
+    if (entry && typeof data === 'string') entry.term.write(data)
+  })
+
+  ipcMain.on('term:acknowledge', (event, { id, length }) => {
+    terminals.get(tkey(event.sender.id, id))?.flow.acknowledge(length)
   })
 
   ipcMain.handle('term:link-chat', async (event, { id }) => {
@@ -538,12 +584,21 @@ export function registerPty(ctx) {
   })
 
   ipcMain.on('term:resize', (_e, { id, cols, rows }) => {
-    const entry = terminals.get(tkey(_e.sender.id, id))
-    if (entry) entry.term.resize(cols, rows)
+    if (!validSize(cols, rows)) return
+    const key = tkey(_e.sender.id, id)
+    const size = starting.get(key)
+    if (size) Object.assign(size, { cols, rows })
+    const entry = terminals.get(key)
+    if (entry) {
+      try {
+        entry.term.resize(cols, rows)
+      } catch {}
+    }
   })
 
   ipcMain.on('term:kill', (_e, { id }) => {
     const key = tkey(_e.sender.id, id)
+    starting.delete(key)
     const entry = terminals.get(key)
     if (entry) {
       entry.stopMetadata()
@@ -557,6 +612,9 @@ export function registerPty(ctx) {
   // Kill every PTY owned by a window (called when that window closes), leaving
   // other windows' shells untouched.
   return (wcId) => {
+    for (const key of starting.keys()) {
+      if (key.startsWith(`${wcId}:`)) starting.delete(key)
+    }
     for (const [key, entry] of terminals) {
       if (entry.wcId !== wcId) continue
       entry.stopMetadata()

@@ -701,3 +701,31 @@ body.rail-dragging {
 .tc-danger:hover {
   filter: brightness(1.1);
 }
+.terminal-link-menu {
+  position: fixed;
+  z-index: 10000;
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--border, #888);
+  border-radius: 6px;
+  background: var(--bg, #252526);
+  color: var(--text, #eee);
+  box-shadow: 0 4px 18px #0004;
+}
+
+.terminal-link-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.terminal-link-menu button:hover,
+.terminal-link-menu button:focus-visible {
+  background: #8884;
+}

@@ -1,4 +1,4 @@
-import { app, shell, ipcMain, BrowserWindow, screen, dialog } from 'electron'
+import { app, ipcMain, BrowserWindow, screen, dialog } from 'electron'
 import { join } from 'path'
 import { createContext } from './context.js'
 import { registerWorkspace } from './ipc-workspace.js'
@@ -11,6 +11,7 @@ import { registerPty } from './ipc-pty.js'
 import { registerModel } from './ipc-model.js'
 import { stopLocalServer } from './local-llm.js'
 import { registerShell } from './ipc-shell.js'
+import { openExternalSafely, protectNavigation } from './external-links.js'
 import { registerSettings, updateSetting } from './ipc-settings.js'
 import { registerCommands } from './ipc-commands.js'
 import { purgeCommandHistory } from './command-history.js'
@@ -57,23 +58,6 @@ const ctx = createContext()
 const watchers = createWatchers()
 // Tears down the PTYs owned by one window (set once the PTY layer is registered).
 let killPtysForWindow = null
-
-// Open a URL in the user's default browser, but only for safe web schemes.
-// Every window's setWindowOpenHandler funnels through here, so a window.open from
-// any source (a terminal link, an editor preview, an <a target=_blank>) can only
-// ever reach the OS with http/https/mailto — never file:, vscode:, or other
-// protocol-handler URLs that could be abused to launch local apps.
-function openExternalSafely(url) {
-  let scheme
-  try {
-    scheme = new URL(url).protocol
-  } catch {
-    return // unparseable URL — ignore
-  }
-  if (scheme === 'http:' || scheme === 'https:' || scheme === 'mailto:') {
-    shell.openExternal(url)
-  }
-}
 
 // Run the launch-time update check and, if a newer release exists, hand the
 // { version, url } to the first live window once it has loaded. The renderer
@@ -208,8 +192,10 @@ function createWindow({ fresh = false, root = null } = {}) {
     backgroundColor: '#1e1e1e',
     ...titleBarOptions(),
     webPreferences: {
-      preload: join(import.meta.dirname, '../preload/index.mjs'),
-      sandbox: false
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
     }
   })
   // Workspace IPC validates/canonicalizes a requested folder before creating its
@@ -278,13 +264,10 @@ function createWindow({ fresh = false, root = null } = {}) {
   // before the renderer ever sees the keystroke.
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return
-    const mod = input.meta || input.control
+    const mod = process.platform === 'darwin' ? input.meta : input.control
     if (mod && input.key && input.key.toLowerCase() === 'r') event.preventDefault()
   })
-  win.webContents.setWindowOpenHandler((details) => {
-    openExternalSafely(details.url)
-    return { action: 'deny' }
-  })
+  protectNavigation(win.webContents)
   win.on('closed', () => {
     log.info('window closed')
     // Tear down only this window's terminals and per-window state; other windows
@@ -330,18 +313,17 @@ function openSettingsWindow() {
     backgroundColor: dark ? '#1e1e1e' : '#ffffff',
     ...titleBarOptions(),
     webPreferences: {
-      preload: join(import.meta.dirname, '../preload/index.mjs'),
-      sandbox: false
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
     }
   })
   settingsWin.on('ready-to-show', () => settingsWin.show())
   settingsWin.on('closed', () => {
     settingsWin = null
   })
-  settingsWin.webContents.setWindowOpenHandler((details) => {
-    openExternalSafely(details.url)
-    return { action: 'deny' }
-  })
+  protectNavigation(settingsWin.webContents)
 
   if (process.env.ELECTRON_RENDERER_URL) {
     const base = process.env.ELECTRON_RENDERER_URL.replace(/\/$/, '')
@@ -381,7 +363,7 @@ app.whenReady().then(async () => {
   registerSession()
   killPtysForWindow = registerPty(ctx)
   registerModel()
-  registerShell()
+  registerShell(ctx)
   registerSettings()
   registerCommands(ctx)
 

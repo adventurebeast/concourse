@@ -1,0 +1,78 @@
+name: Publish verified release
+run-name: Publish ${{ inputs.tag }} (${{ inputs.commit }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag, such as v0.0.44
+        required: true
+        type: string
+      commit:
+        description: Full reviewed source commit
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: public-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify the source and private draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          WORKFLOW_COMMIT: ${{ github.sha }}
+        run: |
+          test "$RELEASE_COMMIT" = "$WORKFLOW_COMMIT"
+          node scripts/finalize-release.mjs
+
+  macos:
+    needs: validate
+    uses: ./.github/workflows/build-mac.yml
+    with:
+      tag: ${{ inputs.tag }}
+      commit: ${{ inputs.commit }}
+    secrets: inherit
+
+  windows:
+    needs: validate
+    uses: ./.github/workflows/build-win.yml
+    with:
+      tag: ${{ inputs.tag }}
+      commit: ${{ inputs.commit }}
+
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: concourse-*
+          merge-multiple: true
+          path: installers
+      - name: Attach both verified installers and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+        run: node scripts/finalize-release.mjs installers
