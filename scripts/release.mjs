@@ -40,7 +40,7 @@ export function queuePublication({
   ])
   if (remote !== source.commit)
     throw new Error('Push the reviewed commit to the default branch before publishing.')
-  execute('gh', ['workflow', 'view', 'release-public.yml', '--ref', source.commit])
+  execute('gh', ['workflow', 'view', 'release-public.yml', '--yaml', '--ref', source.commit])
   const secrets = JSON.parse(execute('gh', ['secret', 'list', '--json', 'name']))
   const missing = requiredSecrets.filter((name) => !secrets.some((secret) => secret.name === name))
   if (missing.length)
