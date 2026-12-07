@@ -171,4 +171,17 @@ describe('allowlisted terminal process identity', () => {
     )
     expect(contextForTerminal(rows, 101)).toEqual(processContext(null, true))
   })
+
+  it('recognizes agy and opencode as first-class agents', () => {
+    expect(processContext(classifyProcessName('agy'), true)).toEqual({
+      process: 'agy',
+      kind: 'agent',
+      label: 'Antigravity',
+      running: true
+    })
+    const agyRows = parseProcessSnapshot('101 1 101 202 s001 zsh\n202 101 202 202 s001 agy\n')
+    expect(contextForTerminal(agyRows, 101)).toEqual(processContext('agy', true))
+    const ocRows = parseProcessSnapshot('101 1 101 202 s001 zsh\n202 101 202 202 s001 opencode\n')
+    expect(contextForTerminal(ocRows, 101)).toEqual(processContext('opencode', true))
+  })
 })

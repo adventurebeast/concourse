@@ -1,6 +1,6 @@
 {
   "name": "concourse",
-  "version": "0.0.44",
+  "version": "0.0.45",
   "description": "A lightweight, ultrafast IDE built for driving AI coding agents.",
   "main": "./out/main/index.js",
   "type": "module",

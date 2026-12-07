@@ -4,6 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { ChatTranscript, validateTranscript } from './chat-transcript.js'
 import { discoverDaemonTranscript } from './chat-title-discovery.js'
+import {
+  readCodexNativeTitle,
+  readOpenCodeNativeTitle,
+  readProcessCwd
+} from './chat-native-title.js'
 import { foregroundAgentPid } from './terminal-process.js'
 import { generateChatTitle, localTitleEndpoint } from './chat-title-model.js'
 import { BUILTIN_LOCAL_MODEL, ensureLocalRuntimeStarted, getLocalRuntime } from './local-llm.js'
@@ -11,6 +16,7 @@ import { getRaw } from './settings.js'
 
 const execFileAsync = promisify(execFile)
 const REFRESH_MS = 180000
+const NATIVE_REFRESH_MS = 10000
 
 export function transcriptRoots() {
   return [
@@ -24,12 +30,24 @@ export function transcriptRoots() {
         process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
         'projects'
       )
+    },
+    {
+      provider: 'agy',
+      path: path.join(
+        process.env.ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity-cli'),
+        'brain'
+      )
     }
   ]
 }
 
 export async function discoverTranscript(agent, roots = transcriptRoots()) {
   if (!agent || !Number.isSafeInteger(agent.pid) || agent.pid < 1) return null
+  const provider = agent.process === 'antigravity' ? 'agy' : agent.process
+  if (provider === 'opencode') {
+    const cwd = (await readProcessCwd(agent.pid)) || agent.cwd || null
+    return cwd ? { provider: 'opencode', cwd, path: `opencode:${cwd}` } : null
+  }
   try {
     const { stdout } = await execFileAsync(
       process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof',
@@ -48,7 +66,7 @@ export async function discoverTranscript(agent, roots = transcriptRoots()) {
     for (const file of files) {
       const binding = await validateTranscript(
         file,
-        roots.filter((root) => root.provider === agent.process)
+        roots.filter((root) => root.provider === provider)
       )
       if (binding) matches.push(binding)
     }
@@ -68,6 +86,8 @@ export function createChatTitles({
   startRuntime = ensureLocalRuntimeStarted,
   generate = generateChatTitle,
   discover = discoverTranscript,
+  readCodexTitle = readCodexNativeTitle,
+  readOpenCodeTitle = readOpenCodeNativeTitle,
   now = Date.now
 } = {}) {
   const states = new Map()
@@ -86,11 +106,13 @@ export function createChatTitles({
     states.set(entry, {
       binding,
       manual,
-      reader: new ChatTranscript(binding),
+      reader: binding.provider === 'opencode' ? null : new ChatTranscript(binding),
       title: '',
+      nativeTitle: '',
       summary: '',
       pending: [],
-      next: 0
+      next: 0,
+      nextNative: 0
     })
   }
   function pause(entry, paused) {
@@ -117,16 +139,18 @@ export function createChatTitles({
         const needsVerification = !!state && !state.manual
         if (!state) {
           if (!agent || now() < (entry.nextTitleDiscovery || 0)) continue
-          entry.nextTitleDiscovery = now() + 30000
-          const binding = await discover(agent)
+          entry.nextTitleDiscovery = now() + 15000
+          const binding = await discover({ ...agent, cwd: entry.cwd })
           if (!binding || entry.titleClosed || entry.titlePaused || !enabled()) continue
           bind(entry, binding)
           state = states.get(entry)
           state.pid = agent.pid
         }
-        if (now() < state.next) continue
-        if (needsVerification) {
-          const current = await discover(agent)
+        const dueLlm = now() >= state.next
+        const dueNative = now() >= state.nextNative
+        if (!dueLlm && !dueNative) continue
+        if (needsVerification && dueLlm) {
+          const current = await discover({ ...agent, cwd: entry.cwd })
           if (states.get(entry) !== state || entry.titleClosed) continue
           if (!current || current.path !== state.binding.path) {
             clear(entry)
@@ -136,12 +160,53 @@ export function createChatTitles({
             state.pid = agent.pid
           }
         }
-        state.next = now() + REFRESH_MS
         try {
-          if (!state.pending.length) {
+          // Fast path: prefer native CLI session titles (instant, zero LLM cost).
+          if (dueNative) {
+            state.nextNative = now() + NATIVE_REFRESH_MS
+            let nativeTitle = ''
+            if (state.binding.provider === 'opencode') {
+              nativeTitle = await readOpenCodeTitle(state.binding.cwd)
+            } else if (state.binding.provider === 'codex') {
+              nativeTitle = await readCodexTitle(state.binding.path)
+            } else if (state.binding.provider === 'claude' && state.reader) {
+              const batch = await state.reader.read()
+              nativeTitle = batch.nativeTitle || ''
+              state.pending.push(...batch.messages)
+              state.more = batch.more
+            }
+            if (states.get(entry) !== state || entry.titleClosed || entry.titlePaused || !enabled())
+              continue
+            if (nativeTitle) {
+              state.nativeTitle = nativeTitle
+              if (nativeTitle !== state.title) {
+                state.title = nativeTitle
+                send(entry, state.title)
+              }
+              if (state.binding.provider === 'opencode') {
+                state.next = now() + REFRESH_MS
+                continue
+              }
+            }
+            if (state.binding.provider === 'opencode') continue
+          }
+          if (!dueLlm) continue
+          state.next = now() + REFRESH_MS
+          if (!state.pending.length && state.reader) {
             const batch = await state.reader.read()
+            if (batch.nativeTitle) {
+              state.nativeTitle = batch.nativeTitle
+              if (batch.nativeTitle !== state.title) {
+                state.title = batch.nativeTitle
+                send(entry, state.title)
+              }
+            }
             state.pending.push(...batch.messages)
             state.more = batch.more
+          }
+          if (state.nativeTitle) {
+            state.pending.length = 0
+            continue
           }
           if (!state.pending.length) {
             if (state.more) state.next = now() + 15000

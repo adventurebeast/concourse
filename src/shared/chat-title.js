@@ -5,6 +5,58 @@ export function cleanChatTitle(value) {
   return title
 }
 
+const FILLER_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'to',
+  'for',
+  'of',
+  'in',
+  'on',
+  'at',
+  'by',
+  'with',
+  'please',
+  'can',
+  'could',
+  'would',
+  'you',
+  'help',
+  'me',
+  'my',
+  'our',
+  'need',
+  'want',
+  'let',
+  'lets'
+])
+
+// Condense a native CLI session title/summary into a safe 1-3 word tab label.
+export function summarizeNativeTitle(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (!trimmed || /^new\s+(?:session|chat|conversation)\b/i.test(trimmed)) return ''
+  const safe = redactChatText(trimmed)
+    .replace(/\[(?:redacted|link|email|credential)\]/gi, ' ')
+    .replace(/\S*[\\/=:@]\S*/g, ' ')
+  const rawWords = safe
+    .split(/[^A-Za-z]+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2)
+  if (!rawWords.length) return ''
+  let words = rawWords
+  if (words.length > 3) {
+    const filtered = words.filter((w) => !FILLER_WORDS.has(w.toLowerCase()))
+    if (filtered.length) words = filtered
+  }
+  const picked = words.slice(0, 3).map((w) => {
+    if (w.length <= 4 && w === w.toUpperCase()) return w
+    return w[0].toUpperCase() + w.slice(1).toLowerCase()
+  })
+  return cleanChatTitle(picked.join(' '))
+}
+
 export function redactChatText(value) {
   return value
     .replace(/-----BEGIN [\s\S]*?-----END [^-]+-----/g, '[redacted]')

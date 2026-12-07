@@ -34,6 +34,7 @@ export function safeAgentResumeCommand(command) {
   const value = typeof command === 'string' ? command.trim() : ''
   if (/^claude(?:\s|$)/.test(value)) return 'claude --continue'
   if (/^codex(?:\s|$)/.test(value)) return 'codex --no-alt-screen'
+  if (/^(?:agy|antigravity)(?:\s|$)/.test(value)) return 'agy --continue'
   if (/^aider(?:\s|$)/.test(value)) return 'aider'
   if (/^gemini(?:\s|$)/.test(value)) return 'gemini'
   if (/^amp(?:\s|$)/.test(value)) return 'amp'

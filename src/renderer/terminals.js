@@ -62,7 +62,7 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
     fontSize: 12.5,
     fontFamily: 'Menlo, Monaco, "SF Mono", "Courier New", monospace',
     cursorBlink: true,
-    scrollback: 10000,
+    scrollback: 4000,
     linkActivation: 'modifier',
     confirmClose: true // show the close-confirmation dialog (terminal.confirmClose)
   }
@@ -398,6 +398,11 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
         api.term.pauseTitle?.(s.id, false)
         refreshIdentity(s)
       })
+    item('Clear Scrollback', () => {
+      s.term.clear()
+      resumeFollow(s)
+      s.term.focus()
+    })
     item('New Terminal Here', () => create({ cwd: s.cwd || getRoot() }))
     item('Close Terminal', () => confirmClose(s), true)
     menu.addEventListener('keydown', (e) => {
@@ -891,6 +896,13 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
     cellHeader.append(cellDot, cellLabel, cellContext, cellClose)
     const cellBody = document.createElement('div')
     cellBody.className = 'cell-body'
+    const scrollBottomBtn = document.createElement('button')
+    scrollBottomBtn.className = 'term-scroll-bottom'
+    scrollBottomBtn.type = 'button'
+    scrollBottomBtn.textContent = '↓ Bottom'
+    scrollBottomBtn.title = 'Jump to bottom'
+    scrollBottomBtn.hidden = true
+    cellBody.appendChild(scrollBottomBtn)
     cell.append(cellHeader, cellBody)
     panesEl.appendChild(cell)
 
@@ -945,6 +957,7 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
       fit,
       cell,
       body: cellBody,
+      scrollBottomBtn,
       tabEl,
       tabDot,
       tabLabel,
@@ -1032,6 +1045,20 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
         api.term.input(id, '\x05\x15')
         return false
       }
+      // Shift+Enter inserts a newline in modern coding CLIs instead of submitting.
+      if (
+        e.type === 'keydown' &&
+        e.shiftKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key === 'Enter'
+      ) {
+        s.used = true
+        resumeFollow(s)
+        api.term.input(id, '\x1b\r')
+        return false
+      }
       return true
     })
     term.onData((data) => {
@@ -1042,10 +1069,21 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
     })
     term.onResize(({ cols, rows }) => api.term.resize(id, cols, rows))
     const syncFollow = () => {
-      if (s.pinning || term.buffer.active.type === 'alternate') return
+      if (s.pinning) return
+      if (term.buffer.active.type === 'alternate') {
+        s.scrollBottomBtn.hidden = true
+        return
+      }
       const buf = s.term.buffer.active
       s.follow = buf.viewportY >= buf.baseY
+      s.scrollBottomBtn.hidden = s.follow || buf.baseY === 0
     }
+    scrollBottomBtn.addEventListener('mousedown', (e) => e.stopPropagation())
+    scrollBottomBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      resumeFollow(s)
+      s.term.focus()
+    })
     term.onScroll(syncFollow)
     // onKey excludes xterm's local history shortcuts (e.g. Shift+PageUp). These
     // callbacks observe only the interaction, never the key or clipboard contents.
@@ -1477,6 +1515,7 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
     s.pinning = true
     s.term.scrollToBottom()
     s.pinning = false
+    if (s.scrollBottomBtn) s.scrollBottomBtn.hidden = true
   }
   function resumeFollow(s) {
     s.follow = true

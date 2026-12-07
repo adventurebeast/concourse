@@ -459,6 +459,7 @@ export function registerPty(ctx) {
       wcId,
       wc,
       id,
+      cwd: safeCwd,
       lastContext: null,
       titlePaused: titlePaused === true,
       flow: createTerminalFlowControl(term)
@@ -485,6 +486,7 @@ export function registerPty(ctx) {
         const cwd = await validateTerminalCwd(root, candidate)
         if (!pendingCwd && terminals.get(tkey(wcId, id)) === entry && cwd && cwd !== lastCwd) {
           lastCwd = cwd
+          entry.cwd = cwd
           if (!wc.isDestroyed()) wc.send('term:cwd', { id, cwd })
         }
         checkingCwd = false

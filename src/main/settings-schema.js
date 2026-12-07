@@ -276,9 +276,9 @@ export const SETTINGS_GROUPS = [
       {
         key: 'terminal.scrollback',
         label: 'Scrollback',
-        description: 'History lines kept for the active terminal.',
+        description: 'History lines kept for each terminal.',
         type: 'number',
-        default: 10000,
+        default: 4000,
         min: 100,
         max: 100000,
         step: 100,
@@ -294,7 +294,7 @@ export const SETTINGS_GROUPS = [
         key: 'terminal.autoTitles',
         label: 'Automatic Chat Titles',
         description:
-          'Name linked Codex and Claude chats with the local 0.5B model. Refreshes every three minutes; manual names take priority.',
+          'Automatically name Codex, Claude, OpenCode, and Antigravity tabs from native CLI session titles (with optional local 0.5B fallback). Manual names always take priority.',
         type: 'boolean',
         default: true
       },

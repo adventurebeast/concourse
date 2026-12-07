@@ -251,7 +251,7 @@ async function run(config) {
     await write(Array.from({ length: 2500 }, (_, i) => 'history ' + i).join('\r\n'))
     await evaluate(`window.__first=${s}; document.querySelector('.term-tab-add').click()`)
     await until(`document.querySelectorAll('.term-cell').length === 2`)
-    assert.equal(await evaluate('window.__first.term.options.scrollback'), 10000)
+    assert.equal(await evaluate('window.__first.term.options.scrollback'), 4000)
     assert.ok(await evaluate('window.__first.term.buffer.active.length > 2000'))
   })
   await check('large PTY output drains completely with backpressure', async () => {
