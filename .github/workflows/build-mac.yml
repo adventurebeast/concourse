@@ -1,9 +1,14 @@
 name: Build (macOS signed and notarized)
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -19,6 +24,8 @@ jobs:
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -44,14 +51,18 @@ jobs:
         run: npm run fetch:llama
       - name: Build renderer/main
         run: npm run build
+      - name: Hidden terminal integration checks
+        run: node scripts/terminal-plumbing-smoke.mjs
       - name: Build, Developer ID sign, notarize, and staple
         run: npx electron-builder --mac --publish never
 
       - name: Enforce macOS distribution trust boundary
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
         shell: bash
         run: |
           app="release/mac-arm64/Concourse.app"
-          dmg="release/Concourse-${GITHUB_REF_NAME#v}-arm64.dmg"
+          dmg="release/Concourse-${RELEASE_TAG#v}-arm64.dmg"
           codesign --verify --deep --strict --verbose=4 "$app"
           codesign -d --verbose=4 "$app" 2>signature.txt
           grep -q '^Authority=Developer ID Application:' signature.txt
@@ -64,13 +75,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: concourse-macos-arm64-signed
-          path: |
-            release/*.dmg
-            release/*.dmg.blockmap
-            release/latest-mac.yml
+          path: release/*.dmg
           if-no-files-found: error
-
-      - name: Attach signed installer to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" release/*.dmg release/*.dmg.blockmap release/latest-mac.yml --clobber

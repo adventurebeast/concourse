@@ -128,6 +128,7 @@ contextBridge.exposeInMainWorld('api', {
   term: {
     create: (id, cwd, opts = {}) => ipcRenderer.send('term:create', { id, cwd, ...opts }),
     input: (id, data) => ipcRenderer.send('term:input', { id, data }),
+    acknowledge: (id, length) => ipcRenderer.send('term:acknowledge', { id, length }),
     resize: (id, cols, rows) => ipcRenderer.send('term:resize', { id, cols, rows }),
     kill: (id) => ipcRenderer.send('term:kill', { id }),
     linkChat: (id) => ipcRenderer.invoke('term:link-chat', { id }),
@@ -140,6 +141,7 @@ contextBridge.exposeInMainWorld('api', {
     },
     onData: (cb) => ipcRenderer.on('term:data', (_e, payload) => cb(payload)),
     onExit: (cb) => ipcRenderer.on('term:exit', (_e, payload) => cb(payload)),
+    onReady: (cb) => ipcRenderer.on('term:ready', (_e, payload) => cb(payload)),
     // Cwd is explicit shell-integration metadata used only for session placement.
     // Terminal input and executed command text are never captured or exposed.
     onCwd: (cb) => ipcRenderer.on('term:cwd', (_e, payload) => cb(payload)),
@@ -153,6 +155,9 @@ contextBridge.exposeInMainWorld('api', {
 
   // OS shell — handlers in src/main/ipc-shell.js (Reveal in Finder / open path)
   shell: {
+    openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+    resolveTerminalPath: (text, cwd) =>
+      ipcRenderer.invoke('shell:resolveTerminalPath', { text, cwd }),
     showItemInFolder: (p) => ipcRenderer.invoke('shell:showItemInFolder', p),
     openPath: (p) => ipcRenderer.invoke('shell:openPath', p)
   },

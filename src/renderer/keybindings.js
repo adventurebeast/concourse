@@ -29,7 +29,8 @@ const aliasKey = (k) => KEY_ALIASES[k] || k
 // Normalise a KeyboardEvent into a canonical "mod+shift+key" string.
 function comboFromEvent(e) {
   const parts = []
-  if (e.metaKey || e.ctrlKey) parts.push('mod')
+  if (isMac ? e.metaKey : e.ctrlKey) parts.push('mod')
+  if (isMac && e.ctrlKey) parts.push('control')
   if (e.altKey) parts.push('alt')
   if (e.shiftKey) parts.push('shift')
   const key = (e.key || '').toLowerCase()

@@ -14,6 +14,8 @@ const PROCESSES = Object.freeze({
   cmd: ['Command Prompt', 'shell'],
   claude: ['Claude', 'agent'],
   codex: ['Codex', 'agent'],
+  agy: ['Antigravity', 'agent'],
+  antigravity: ['Antigravity', 'agent'],
   aider: ['Aider', 'agent'],
   gemini: ['Gemini', 'agent'],
   amp: ['Amp', 'agent'],

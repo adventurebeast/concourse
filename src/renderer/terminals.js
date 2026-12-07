@@ -2,7 +2,8 @@ import '@xterm/xterm/css/xterm.css'
 import './terminals.css'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { WebLinksAddon } from '@xterm/addon-web-links'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { attachTerminalLinks } from './terminal-links.js'
 import { icon } from './icons.js'
 import { coachOnce, showToast } from './toast.js'
 import { matchesAwaitPrompt } from './pulse-detect.js'
@@ -46,7 +47,7 @@ const TERM_THEMES = {
 
 // Tabbed + grid terminal multiplexer. Each session is an independent PTY shell;
 // run a CLI coding agent in each and watch them all at once in grid view.
-export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
+export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwaitClear }) {
   const tabBar = document.getElementById('term-tabs')
   const panesEl = document.getElementById('term-panes')
   const controls = document.querySelector('#terminal-region .panel-controls')
@@ -61,11 +62,13 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     fontSize: 12.5,
     fontFamily: 'Menlo, Monaco, "SF Mono", "Courier New", monospace',
     cursorBlink: true,
-    scrollback: 10000,
+    scrollback: 4000,
+    linkActivation: 'modifier',
     confirmClose: true // show the close-confirmation dialog (terminal.confirmClose)
   }
   let activeId = null
   let counter = 0
+  let sessionCounter = 0
   // Initial layout for a brand-new workspace follows the user's saved default
   // (appearance.defaultLayout, cached to localStorage by main.js so the first paint
   // has it with no flash). A restored workspace overrides this via setLayout() with
@@ -395,6 +398,11 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
         api.term.pauseTitle?.(s.id, false)
         refreshIdentity(s)
       })
+    item('Clear Scrollback', () => {
+      s.term.clear()
+      resumeFollow(s)
+      s.term.focus()
+    })
     item('New Terminal Here', () => create({ cwd: s.cwd || getRoot() }))
     item('Close Terminal', () => confirmClose(s), true)
     menu.addEventListener('keydown', (e) => {
@@ -829,7 +837,8 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
 
   // ---- create / destroy ----
   function create({ command, restored, cwd, customLabel } = {}) {
-    const id = 'term-' + ++counter
+    const id = 'term-' + ++sessionCounter
+    counter++
     // Security boundary: the display identity comes only from the internal
     // ordinal or an explicitly user-authored label. It is never sourced from
     // terminal input/output, OSC titles, commands, agents, or generated text.
@@ -887,6 +896,13 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     cellHeader.append(cellDot, cellLabel, cellContext, cellClose)
     const cellBody = document.createElement('div')
     cellBody.className = 'cell-body'
+    const scrollBottomBtn = document.createElement('button')
+    scrollBottomBtn.className = 'term-scroll-bottom'
+    scrollBottomBtn.type = 'button'
+    scrollBottomBtn.textContent = '↓ Bottom'
+    scrollBottomBtn.title = 'Jump to bottom'
+    scrollBottomBtn.hidden = true
+    cellBody.appendChild(scrollBottomBtn)
     cell.append(cellHeader, cellBody)
     panesEl.appendChild(cell)
 
@@ -923,29 +939,25 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       // keyboard/paste/IME interaction below, without inspecting input bytes.
       scrollOnUserInput: false,
       macOptionClickForcesSelection: true,
-      allowProposedApi: true
+      allowProposedApi: true,
+      disableStdin: true
     })
     const fit = new FitAddon()
     attachTerminalClipboard(term, (text) => api.clipboard.writeText(text))
     term.loadAddon(fit)
-    // Make plain http(s):// URLs in output clickable. Gated on ⌘/Ctrl (like VS Code)
-    // so an ordinary click still places the cursor / selects text without opening a
-    // browser. window.open routes through the main process's setWindowOpenHandler,
-    // which opens the URL externally and denies any in-app window.
-    term.loadAddon(
-      new WebLinksAddon((event, uri) => {
-        if (event.metaKey || event.ctrlKey) window.open(uri)
-      })
-    )
+    term.loadAddon(new Unicode11Addon())
+    term.unicode.activeVersion = '11'
     term.open(cellBody)
     fit.fit()
 
     const s = {
       id,
+      command,
       term,
       fit,
       cell,
       body: cellBody,
+      scrollBottomBtn,
       tabEl,
       tabDot,
       tabLabel,
@@ -988,6 +1000,13 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       ordinalName,
       customLabel: cleanCustomLabel(customLabel) || null
     }
+    s.links = attachTerminalLinks(term, {
+      api,
+      getCwd: () => s.cwd || getRoot(),
+      onOpenFile,
+      onError: (message) => showToast(message, { kind: 'error' }),
+      getActivation: () => termSettings.linkActivation
+    })
     sessions.set(id, s)
     // Watch this pane's body so it refits itself on any size change (see the
     // ResizeObserver above). Tag the element so the observer can find the session.
@@ -1009,7 +1028,11 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     // A restored pane reopens in its persisted cwd (main confines it to the
     // workspace root and falls back safely if the folder is gone). Prompt policy
     // (the opt-in "Simplified Prompt") is the main process's call — see ipc-pty.js.
-    api.term.create(id, cwd || getRoot(), { titlePaused: !!customLabel })
+    api.term.create(id, cwd || getRoot(), {
+      titlePaused: !!customLabel,
+      cols: term.cols,
+      rows: term.rows
+    })
     // Cmd+Backspace clears the whole input line — the macOS "delete to start of
     // line" gesture, mapped onto the shell's kill-line. We send Ctrl+E (jump to
     // end) then Ctrl+U (kill from cursor to start) so the line is wiped no matter
@@ -1022,6 +1045,20 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
         api.term.input(id, '\x05\x15')
         return false
       }
+      // Shift+Enter inserts a newline in modern coding CLIs instead of submitting.
+      if (
+        e.type === 'keydown' &&
+        e.shiftKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key === 'Enter'
+      ) {
+        s.used = true
+        resumeFollow(s)
+        api.term.input(id, '\x1b\r')
+        return false
+      }
       return true
     })
     term.onData((data) => {
@@ -1031,16 +1068,23 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       api.term.input(id, data)
     })
     term.onResize(({ cols, rows }) => api.term.resize(id, cols, rows))
-    // xterm 5.5 suppresses its public onScroll event for native viewport scrolling
-    // (wheel/scrollbar/touch). Observe the DOM scroll too, after xterm has updated
-    // its buffer position, or the next output write will wrongly re-pin the view.
     const syncFollow = () => {
-      if (s.pinning || term.buffer.active.type === 'alternate') return
+      if (s.pinning) return
+      if (term.buffer.active.type === 'alternate') {
+        s.scrollBottomBtn.hidden = true
+        return
+      }
       const buf = s.term.buffer.active
       s.follow = buf.viewportY >= buf.baseY
+      s.scrollBottomBtn.hidden = s.follow || buf.baseY === 0
     }
+    scrollBottomBtn.addEventListener('mousedown', (e) => e.stopPropagation())
+    scrollBottomBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      resumeFollow(s)
+      s.term.focus()
+    })
     term.onScroll(syncFollow)
-    term.element.querySelector('.xterm-viewport')?.addEventListener('scroll', syncFollow)
     // onKey excludes xterm's local history shortcuts (e.g. Shift+PageUp). These
     // callbacks observe only the interaction, never the key or clipboard contents.
     term.onKey(() => resumeFollow(s))
@@ -1074,9 +1118,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
           lines = e.deltaY * term.rows // pages
         else lines = e.deltaY / (perRow || 16) // pixels → rows
         lines *= term.options.scrollSensitivity
-        const modifier = term.options.fastScrollModifier
-        if ((modifier === 'alt' && e.altKey) || (modifier === 'ctrl' && e.ctrlKey))
-          lines *= term.options.fastScrollSensitivity
+        if (e.altKey) lines *= term.options.fastScrollSensitivity
         wheelRemainder += lines
         const wholeLines = Math.trunc(wheelRemainder)
         wheelRemainder -= wholeLines
@@ -1161,7 +1203,6 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       // A preset pane starts in the 'working' state, so it never crosses the
       // idle→working edge that fires the Pulse coach in onData — explain it here too.
       coachOnce('pulse', PULSE_COACH)
-      setTimeout(() => api.term.input(id, command + '\r'), 500)
     }
     return id
   }
@@ -1291,6 +1332,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     resizeObserver.unobserve(s.body)
     dirty.delete(s)
     api.term.kill(id)
+    s.links.dispose()
     s.term.dispose()
     labelResizeObserver.unobserve(s.tabLabel)
     labelResizeObserver.unobserve(s.cellLabel)
@@ -1423,27 +1465,10 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     }
     return 'hidden'
   }
-  // Scrollback is the single biggest per-pane memory cost (each retained row is a full
-  // line buffer). A preview/hidden pane doesn't need the full history — you can't
-  // scroll it — so we tier it by role off the user's primary budget (termSettings
-  // .scrollback): primary gets the full budget, preview/hidden are capped below it,
-  // and the larger value is restored the moment a pane is promoted back to primary.
-  // xterm keeps existing rows when scrollback shrinks (it only trims as new output
-  // arrives), so a promotion never loses history that's already there. Called from
-  // fitSoon so every layout/role change re-tiers in one pass.
-  function scrollbackFor(role) {
-    const base = termSettings.scrollback
-    if (role === 'primary') return base
-    if (role === 'preview') return Math.min(2000, base)
-    return Math.min(1000, base)
-  }
-  function applyScrollbackTiers() {
-    if (sessions.size > 12) {
-      console.warn(`[terminals] ${sessions.size} panes open — high memory footprint`)
-    }
+  function applyScrollbackSettings() {
     for (const s of sessions.values()) {
-      const want = scrollbackFor(paneRole(s))
-      if (s.term.options.scrollback !== want) s.term.options.scrollback = want
+      if (s.term.options.scrollback !== termSettings.scrollback)
+        s.term.options.scrollback = termSettings.scrollback
     }
   }
   // Low-level fit for ONE pane. Fits and pushes the new size to the PTY only when the
@@ -1490,6 +1515,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     s.pinning = true
     s.term.scrollToBottom()
     s.pinning = false
+    if (s.scrollBottomBtn) s.scrollBottomBtn.hidden = true
   }
   function resumeFollow(s) {
     s.follow = true
@@ -1513,7 +1539,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     settleScheduled = true
     requestAnimationFrame(() => {
       settleScheduled = false
-      applyScrollbackTiers() // re-tier history to each pane's new role before fitting
+      applyScrollbackSettings()
       let deferred = false
       for (const s of sessions.values()) {
         if (fitPane(s) === 'deferred') deferred = true
@@ -1621,12 +1647,24 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     refreshIdentity(s)
   })
 
+  api.term.onReady(({ id }) => {
+    const s = sessions.get(id)
+    if (!s || s.status === 'exited') return
+    s.term.options.disableStdin = false
+    api.term.resize(id, s.term.cols, s.term.rows)
+    if (s.command) {
+      api.term.input(id, s.command + '\r')
+      s.command = null
+    }
+  })
+
   api.term.onData(({ id, data }) => {
     const s = sessions.get(id)
     if (!s) return
     // Classify AFTER the write is parsed into the buffer (the callback), so the working /
     // settle decision reads the post-write screen. pinBottom keeps scroll-follow regardless.
     s.term.write(data, () => {
+      api.term.acknowledge(id, data.length)
       if (sessions.get(id) !== s || s.status === 'exited') return
       pinBottom(s)
       classifyOutput(s)
@@ -1867,7 +1905,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
   // Apply central terminal preferences (from the Settings window). Updates the
   // defaults future panes inherit and pushes the change to every live pane. A font
   // change alters cell metrics, so we re-fit (and re-push the PTY size) afterwards;
-  // scrollback re-tiers through the role-aware path so previews stay capped.
+  // scrollback applies to every pane so background history is retained.
   function applySettings(opts = {}) {
     let fontChanged = false
     if (typeof opts.fontSize === 'number' && opts.fontSize !== termSettings.fontSize) {
@@ -1883,6 +1921,8 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       fontChanged = true
     }
     if (typeof opts.cursorBlink === 'boolean') termSettings.cursorBlink = opts.cursorBlink
+    if (['click', 'modifier'].includes(opts.linkActivation))
+      termSettings.linkActivation = opts.linkActivation
     if (typeof opts.scrollback === 'number') termSettings.scrollback = opts.scrollback
     if (typeof opts.confirmClose === 'boolean') termSettings.confirmClose = opts.confirmClose
     for (const s of sessions.values()) {
@@ -1892,7 +1932,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
       }
       s.term.options.cursorBlink = termSettings.cursorBlink
     }
-    applyScrollbackTiers()
+    applyScrollbackSettings()
     if (fontChanged) fitAll()
   }
 
@@ -1932,6 +1972,7 @@ export function createTerminals({ getRoot, onFleet, onAwait, onAwaitClear }) {
     for (const s of sessions.values()) {
       clearTimeout(s.idleTimer)
       s.idleTimer = null
+      s.links.dispose()
     }
     // Module-owned intervals and window-level listeners. Without clearing these a
     // re-instantiation (a future multi-window / workspace refactor) would stack a second

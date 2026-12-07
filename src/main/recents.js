@@ -3,36 +3,73 @@ import fs from 'fs/promises'
 import path from 'path'
 import { writeJsonAtomic, readJson, enqueue, trackPending } from './store-io.js'
 
-// Persisted list of recently-opened workspace folders. Stored as JSON in the
-// app's userData dir so it survives restarts. Most-recent first. We keep a deep
-// history so the welcome screen's recents list scrolls back through past work;
-// the cap bounds growth (and stale entries get pruned at read time anyway).
-const MAX_RECENTS = 50
+// Persisted list of recently-opened workspace folders in userData (most-recent first).
+// Entries age out after MAX_RECENT_AGE_MS and the list is capped at MAX_RECENTS.
+export const MAX_RECENTS = 20
+export const MAX_RECENT_AGE_MS = 30 * 24 * 60 * 60 * 1000
 
 function storePath() {
   return path.join(app.getPath('userData'), 'recents.json')
 }
 
-async function read() {
-  const list = await readJson(storePath(), [])
-  return Array.isArray(list) ? list.filter((p) => typeof p === 'string') : []
+function normalizeEntries(raw, now) {
+  if (!Array.isArray(raw)) return { entries: [], migrated: false }
+  const entries = []
+  const seen = new Set()
+  let migrated = false
+  for (const item of raw) {
+    let dir = null
+    let lastOpened = now
+    if (typeof item === 'string') {
+      dir = item
+      migrated = true
+    } else if (item && typeof item === 'object' && typeof item.path === 'string') {
+      dir = item.path
+      if (Number.isFinite(item.lastOpened) && item.lastOpened > 0) {
+        lastOpened = item.lastOpened
+      } else {
+        migrated = true
+      }
+    } else {
+      migrated = true
+      continue
+    }
+    if (!dir || seen.has(dir)) {
+      migrated = true
+      continue
+    }
+    seen.add(dir)
+    entries.push({ path: dir, lastOpened })
+  }
+  return { entries, migrated }
 }
 
-// Return recents that still exist on disk, pruning any that don't, as
-// [{ path, name }] most-recent first.
-export async function getRecents() {
-  // Prune + rewrite runs inside one queued task so a concurrent write can't
-  // clobber the pruned list.
+function isFresh(entry, now) {
+  return now - entry.lastOpened <= MAX_RECENT_AGE_MS
+}
+
+async function read(file, now) {
+  const raw = await readJson(file, [])
+  return normalizeEntries(raw, now)
+}
+
+// Return recent existing directories that haven't aged out, most-recent first.
+export async function getRecents({ storeFile, now = Date.now() } = {}) {
+  const file = storeFile || storePath()
   return enqueue(async () => {
-    const list = await read()
-    // Stat every entry in parallel (order preserved by Promise.all) so a deep
-    // history doesn't serialize hundreds of fs calls when the welcome screen
-    // opens. Entries that no longer point at a directory resolve to null.
+    const { entries, migrated } = await read(file, now)
+    const fresh = entries.filter((e) => isFresh(e, now)).slice(0, MAX_RECENTS)
     const checked = await Promise.all(
-      list.map(async (p) => {
+      fresh.map(async (entry) => {
         try {
-          const stat = await fs.stat(p)
-          if (stat.isDirectory()) return { path: p, name: path.basename(p) || p }
+          const stat = await fs.stat(entry.path)
+          if (stat.isDirectory()) {
+            return {
+              path: entry.path,
+              name: path.basename(entry.path) || entry.path,
+              lastOpened: entry.lastOpened
+            }
+          }
         } catch {
           // missing — drop it
         }
@@ -40,24 +77,26 @@ export async function getRecents() {
       })
     )
     const out = checked.filter(Boolean)
-    if (out.length !== list.length) {
-      const pruned = out.map((r) => r.path)
-      trackPending(storePath(), pruned)
-      await writeJsonAtomic(storePath(), pruned)
+    if (migrated || out.length !== entries.length) {
+      const pruned = out.map(({ path: p, lastOpened }) => ({ path: p, lastOpened }))
+      trackPending(file, pruned)
+      await writeJsonAtomic(file, pruned)
     }
     return out
   })
 }
 
-// Move `dir` to the front of the recents list.
-export async function addRecent(dir) {
+// Move `dir` to the front of the recents list with a fresh timestamp.
+export async function addRecent(dir, { storeFile, now = Date.now() } = {}) {
   if (!dir) return
-  // Read + dedupe + write runs inside one queued task so concurrent windows
-  // can't read stale data and clobber each other.
+  const file = storeFile || storePath()
   return enqueue(async () => {
-    const list = await read()
-    const next = [dir, ...list.filter((p) => p !== dir)].slice(0, MAX_RECENTS)
-    trackPending(storePath(), next)
-    await writeJsonAtomic(storePath(), next)
+    const { entries } = await read(file, now)
+    const next = [
+      { path: dir, lastOpened: now },
+      ...entries.filter((e) => e.path !== dir && isFresh(e, now))
+    ].slice(0, MAX_RECENTS)
+    trackPending(file, next)
+    await writeJsonAtomic(file, next)
   })
 }

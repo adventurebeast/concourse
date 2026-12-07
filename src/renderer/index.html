@@ -247,18 +247,43 @@
 
             <div class="welcome-section">
               <div class="welcome-section-title">Start</div>
-              <button id="welcome-empty" class="welcome-action">
-                <span class="welcome-action-icon" data-icon="newWindow" data-size="16"></span>
-                <span>Empty Window</span>
-              </button>
-              <button id="welcome-open" class="welcome-action">
-                <span class="welcome-action-icon" data-icon="folderOpen" data-size="16"></span>
-                <span>Open Folder…</span>
-              </button>
+              <div class="welcome-actions">
+                <button id="welcome-open" class="welcome-action">
+                  <span class="welcome-action-icon" data-icon="folderOpen" data-size="16"></span>
+                  <span>Open Folder…</span>
+                </button>
+                <button id="welcome-empty" class="welcome-action">
+                  <span class="welcome-action-icon" data-icon="newWindow" data-size="16"></span>
+                  <span>Empty Window</span>
+                </button>
+              </div>
             </div>
 
-            <div class="welcome-section">
-              <div class="welcome-section-title">Recent</div>
+            <div class="welcome-section welcome-section-recents">
+              <div class="welcome-recents-header">
+                <div class="welcome-section-title">Recent</div>
+                <div class="welcome-search-wrap">
+                  <span class="welcome-search-icon" data-icon="search" data-size="13"></span>
+                  <input
+                    id="welcome-search"
+                    class="welcome-search"
+                    type="text"
+                    placeholder="Filter recent projects…"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="Filter recent projects"
+                  />
+                  <button
+                    id="welcome-search-clear"
+                    class="welcome-search-clear"
+                    type="button"
+                    data-icon="close"
+                    data-size="11"
+                    title="Clear filter"
+                    hidden
+                  ></button>
+                </div>
+              </div>
               <div id="welcome-recents" class="welcome-recents"></div>
             </div>
           </div>

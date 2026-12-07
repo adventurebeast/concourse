@@ -5,10 +5,13 @@ import path from 'node:path'
 import {
   ChatTranscript,
   transcriptMessage,
+  transcriptNativeTitle,
   validateTranscript
 } from '../src/main/chat-transcript.js'
+import { readCodexNativeTitle, readOpenCodeNativeTitle } from '../src/main/chat-native-title.js'
 import { generateChatTitle, localTitleEndpoint } from '../src/main/chat-title-model.js'
-import { cleanChatTitle, parseTitleResult } from '../src/shared/chat-title.js'
+import { cleanChatTitle, parseTitleResult, summarizeNativeTitle } from '../src/shared/chat-title.js'
+import { DatabaseSync } from 'node:sqlite'
 import { foregroundAgentPid, parseProcessSnapshot } from '../src/main/terminal-process.js'
 import { terminalPresentation } from '../src/renderer/terminal-context-policy.js'
 import { sanitizeSessionBlob } from '../src/main/terminal-session-policy.js'
@@ -355,5 +358,102 @@ describe('local chat titles', () => {
         })
       })
     ).toEqual({ invalid: true })
+  })
+
+  it('sanitizes native CLI titles while stripping secrets, paths, URLs, and placeholders', () => {
+    expect(summarizeNativeTitle('Fix checkout discounts for bundles')).toBe(
+      'Fix Checkout Discounts'
+    )
+    expect(summarizeNativeTitle('Please help me refactor API routing')).toBe('Refactor API Routing')
+    expect(summarizeNativeTitle('New session - 2026-12-07T11:30:00Z')).toBe('')
+    expect(
+      summarizeNativeTitle('https://example.com token=supersecret /Users/Admin/private.txt')
+    ).toBe('')
+  })
+
+  it('reads native titles from Claude transcripts, Codex session_index, OpenCode SQLite, and supports agy transcripts', async () => {
+    expect(
+      transcriptNativeTitle({ type: 'custom-title', customTitle: 'Checkout flow fix' }, 'claude')
+    ).toBe('Checkout Flow Fix')
+    expect(
+      transcriptNativeTitle({ type: 'summary', summary: 'Repair auth middleware tests' }, 'claude')
+    ).toBe('Repair Auth Middleware')
+    expect(transcriptMessage({ type: 'USER_INPUT', content: 'Fix terminal scroll' }, 'agy')).toEqual(
+      { role: 'user', text: 'Fix terminal scroll' }
+    )
+
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'concourse-native-')))
+    folders.push(root)
+
+    // Codex native title via session_index.jsonl
+    const codexHome = path.join(root, 'codex')
+    const codexSessions = path.join(codexHome, 'sessions')
+    await mkdir(codexSessions, { recursive: true })
+    const rollout = path.join(codexSessions, 'rollout-1.jsonl')
+    await writeFile(
+      rollout,
+      JSON.stringify({ type: 'session_meta', payload: { id: 'thread-abc' } }) + '\n'
+    )
+    await writeFile(
+      path.join(codexHome, 'session_index.jsonl'),
+      JSON.stringify({ id: 'thread-abc', thread_name: 'refactor auth logic' }) + '\n'
+    )
+    expect(await readCodexNativeTitle(rollout, codexHome)).toBe('Refactor Auth Logic')
+
+    // OpenCode native title via SQLite
+    const dbPath = path.join(root, 'opencode.db')
+    const projectDir = path.join(root, 'project')
+    await mkdir(projectDir)
+    const db = new DatabaseSync(dbPath)
+    db.exec('CREATE TABLE session (id TEXT, title TEXT, directory TEXT, time_updated INTEGER)')
+    db.prepare('INSERT INTO session VALUES (?, ?, ?, ?)').run(
+      's1',
+      'New session - 2026-12-07',
+      projectDir,
+      2000
+    )
+    db.prepare('INSERT INTO session VALUES (?, ?, ?, ?)').run(
+      's2',
+      'Optimize welcome screen layout',
+      projectDir,
+      1000
+    )
+    db.close()
+    expect(await readOpenCodeNativeTitle(projectDir, dbPath)).toBe('Optimize Welcome Screen')
+
+    // Antigravity transcript path validation
+    const brainRoot = path.join(root, 'brain')
+    const agyLogDir = path.join(
+      brainRoot,
+      'b1590cc2-7b2a-4620-9ea0-314957d54016',
+      '.system_generated',
+      'logs'
+    )
+    await mkdir(agyLogDir, { recursive: true })
+    const agyFile = path.join(agyLogDir, 'transcript.jsonl')
+    await writeFile(agyFile, JSON.stringify({ type: 'USER_INPUT', content: 'Hello' }) + '\n')
+    expect(await validateTranscript(agyFile, [{ provider: 'agy', path: brainRoot }])).toEqual({
+      path: agyFile,
+      provider: 'agy'
+    })
+  })
+
+  it('applies native CLI titles immediately without invoking the local LLM', async () => {
+    const tab = entry()
+    const generate = vi.fn()
+    const opencodeRows = parseProcessSnapshot('1 0 1 2 s001 zsh\n2 1 2 2 s001 opencode\n')
+    const service = createChatTitles({
+      enabled: () => true,
+      now: () => 5000,
+      discover: async () => ({ provider: 'opencode', cwd: '/proj', path: 'opencode:/proj' }),
+      readOpenCodeTitle: async () => 'Welcome Search',
+      generate
+    })
+    await service.poll([tab], opencodeRows)
+    expect(tab.wc.send).toHaveBeenLastCalledWith('term:chat-title', {
+      id: tab.id,
+      title: 'Welcome Search'
+    })
+    expect(generate).not.toHaveBeenCalled()
   })
 })

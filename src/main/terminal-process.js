@@ -122,5 +122,8 @@ export function foregroundAgentPid(rows, shellPid) {
       pending.push(...foreground.filter((child) => child.parent === row.pid))
     }
   }
-  return agents.length === 1 && ['codex', 'claude'].includes(agents[0].process) ? agents[0] : null
+  return agents.length === 1 &&
+    ['codex', 'claude', 'opencode', 'agy', 'antigravity'].includes(agents[0].process)
+    ? agents[0]
+    : null
 }

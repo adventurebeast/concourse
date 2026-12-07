@@ -128,6 +128,7 @@ const search = createSearch({
 })
 
 const terminals = createTerminals({
+  onOpenFile: (path, opts) => editor.openFile(path, opts),
   getRoot: () => currentRoot,
   // Aggregate pane pulse states into the right side of the status bar.
   onFleet: (fleet) => statusbar.setFleet(fleet),
@@ -481,7 +482,8 @@ function applyEditorTerminalSettings(v) {
     fontFamily: v['terminal.fontFamily'],
     cursorBlink: v['terminal.cursorBlink'],
     scrollback: v['terminal.scrollback'],
-    confirmClose: v['terminal.confirmClose']
+    confirmClose: v['terminal.confirmClose'],
+    linkActivation: v['terminal.linkActivation']
   })
 }
 function applyAppearanceSettings(v, { skipTheme = false } = {}) {

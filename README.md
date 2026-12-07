@@ -58,14 +58,37 @@ npm run dist     # package a macOS .app (electron-builder)
 npm run smoke:application # isolated workbench + terminal privacy runthrough
 ```
 
-Install the current source as your local production app:
+### Release process
+
+Commit the reviewed changes first. Preparation can run while you keep using Concourse:
 
 ```bash
-npm run install:local  # rebuild, verify, and replace /Applications/Concourse.app
-npm run release        # do the same local install, then publish only when signing credentials exist
+npm run release:prepare
+npm run release:status
 ```
 
-Quit Concourse and run the installer from Terminal. Installation stops if any Concourse instance is running or its process state cannot be checked, including with `--no-launch`. The installer verifies a staged copy and checks again before replacing the app. The previous bundle is preserved as `Concourse.app` inside a dated Trash folder for rollback. The new app launches unless `--no-launch` is supplied. Local ad-hoc signing is for this Mac only—public downloads are produced separately by the signed and notarized CI workflow.
+Preparation runs preflight, builds the app, checks terminal interactions in hidden test windows, and verifies the packaged app's signature. It records the version, source commit, checks, and full app checksum in `release/candidate.json`. A failed preparation leaves the previous candidate available; check status before installing.
+
+When ready, quit Concourse and run this from a separate Terminal:
+
+```bash
+npm run release:install
+```
+
+Installation copies the exact verified candidate without rebuilding. It refuses to replace a running app, verifies the installed copy, and preserves the previous app in a dated Trash folder. It leaves Concourse closed; add `-- --launch` to open it. `npm run release` and `npm run install:local` are aliases for this local installation only.
+
+`release:status` shows source, prepared, installed, and GitHub versions separately, plus the rollback path. Use `-- --offline` to skip GitHub. To roll back, quit Concourse, move the current app aside, and restore the recorded backup to `/Applications/Concourse.app`.
+
+Public publishing is a separate action after pushing the reviewed commit to the default branch:
+
+```bash
+npm run release:publish -- --dry-run
+npm run release:publish
+```
+
+Publishing requires GitHub authentication and the repository secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`. It creates a draft and queues builds from that exact commit. The draft becomes public only after both macOS and Windows checks pass and both installers are attached. macOS requires Developer ID signing and notarization; the Windows beta installer is unsigned. Failures leave the draft unpublished; rerun the command after fixing the cause. Already published versions cannot be overwritten. Optional release notes: `-- --notes /path/to/notes.md`.
+
+Local preparation uses ad-hoc signing for this Mac. Publishing never installs locally. The workflow changes must be committed and pushed before the public commands can use them.
 
 > **macOS native builds:** node-pty compiles C++. If `npm install` fails with `'functional' file not found`, your Command Line Tools are incomplete — point the toolchain at full Xcode:
 > ```bash

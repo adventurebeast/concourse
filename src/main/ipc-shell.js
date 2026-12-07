@@ -1,9 +1,15 @@
 import { ipcMain, shell, clipboard } from 'electron'
+import { openExternalSafely } from './external-links.js'
+import { resolveTerminalPath } from './terminal-link-path.js'
 
 // Thin bridge to the OS shell. Used for "Reveal in Finder" (and a general
 // open-path helper). Both are no-ops on an empty path so the renderer can call
 // them unconditionally.
-export function registerShell() {
+export function registerShell(ctx) {
+  ipcMain.handle('shell:openExternal', (_event, url) => openExternalSafely(url))
+  ipcMain.handle('shell:resolveTerminalPath', (event, { text, cwd } = {}) =>
+    resolveTerminalPath(ctx.getRoot(event.sender), text, cwd)
+  )
   // Reveal a file or folder in the OS file manager, selected in its parent.
   ipcMain.handle('shell:showItemInFolder', (_e, p) => {
     if (p) shell.showItemInFolder(p)

@@ -1,7 +1,7 @@
 import { open, realpath, lstat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import path from 'node:path'
-import { redactChatText } from '../shared/chat-title.js'
+import { redactChatText, summarizeNativeTitle } from '../shared/chat-title.js'
 
 const READ_LIMIT = 1024 * 1024
 const LINE_LIMIT = 256 * 1024
@@ -18,10 +18,30 @@ export async function validateTranscript(file, roots) {
         continue
       if (root.provider === 'claude' && !/^[a-f0-9-]{36}\.jsonl$/i.test(path.basename(resolved)))
         continue
+      if (
+        root.provider === 'agy' &&
+        !/\/[a-f0-9-]{36}\/\.system_generated\/logs\/transcript\.jsonl$/i.test(
+          resolved.replace(/\\/g, '/')
+        )
+      )
+        continue
       return { path: resolved, provider: root.provider }
     }
   } catch {}
   return null
+}
+
+export function transcriptNativeTitle(record, provider) {
+  if (!record || typeof record !== 'object') return ''
+  if (provider === 'claude') {
+    if (record.type === 'custom-title' && typeof record.customTitle === 'string')
+      return summarizeNativeTitle(record.customTitle)
+    if (record.type === 'ai-title')
+      return summarizeNativeTitle(record.aiTitle || record.title || '')
+    if (record.type === 'summary' && typeof record.summary === 'string')
+      return summarizeNativeTitle(record.summary)
+  }
+  return ''
 }
 
 export function transcriptMessage(record, provider) {
@@ -33,6 +53,15 @@ export function transcriptMessage(record, provider) {
     if (!['user', 'assistant'].includes(record.type) || record.isMeta || record.isSidechain)
       return null
     message = record.message
+  } else if (provider === 'agy') {
+    if (record.type === 'USER_INPUT' && typeof record.content === 'string') {
+      message = { role: 'user', content: record.content }
+    } else if (
+      record.type === 'PLANNER_RESPONSE' &&
+      typeof (record.response || record.content) === 'string'
+    ) {
+      message = { role: 'assistant', content: record.response || record.content }
+    } else return null
   } else return null
   if (
     !message ||
@@ -90,14 +119,15 @@ export class ChatTranscript {
       this.offset += bytesRead
       const input = Buffer.concat([this.tail, buffer.subarray(0, bytesRead)])
       const messages = []
+      let nativeTitle = ''
       let start = 0
       for (let end = input.indexOf(10); end !== -1; end = input.indexOf(10, start)) {
         if (!this.skipping && end - start <= LINE_LIMIT) {
           try {
-            const message = transcriptMessage(
-              JSON.parse(input.subarray(start, end).toString('utf8')),
-              this.binding.provider
-            )
+            const parsed = JSON.parse(input.subarray(start, end).toString('utf8'))
+            const foundTitle = transcriptNativeTitle(parsed, this.binding.provider)
+            if (foundTitle) nativeTitle = foundTitle
+            const message = transcriptMessage(parsed, this.binding.provider)
             if (message) messages.push(message)
           } catch {}
         }
@@ -109,7 +139,7 @@ export class ChatTranscript {
         this.tail = Buffer.alloc(0)
         this.skipping = true
       }
-      return { messages, more: stat.size > this.offset }
+      return { messages, nativeTitle, more: stat.size > this.offset }
     } finally {
       await file.close()
     }
