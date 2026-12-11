@@ -139,6 +139,11 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('term:chat-title', listener)
       return () => ipcRenderer.removeListener('term:chat-title', listener)
     },
+    onAgentActive: (cb) => {
+      const listener = (_e, payload) => cb(payload)
+      ipcRenderer.on('term:agent-active', listener)
+      return () => ipcRenderer.removeListener('term:agent-active', listener)
+    },
     onData: (cb) => ipcRenderer.on('term:data', (_e, payload) => cb(payload)),
     onExit: (cb) => ipcRenderer.on('term:exit', (_e, payload) => cb(payload)),
     onReady: (cb) => ipcRenderer.on('term:ready', (_e, payload) => cb(payload)),

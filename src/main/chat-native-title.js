@@ -15,6 +15,25 @@ export function opencodeDbPath() {
   return path.join(base, 'opencode', 'opencode.db')
 }
 
+export function agySummariesDbPath() {
+  const base = process.env.ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity-cli')
+  return path.join(base, 'conversation_summaries.db')
+}
+
+const AGY_CONV_RE = /\/(?:presence\/([a-f0-9-]{36})\.lock|conversations\/([a-f0-9-]{36})\.db)$/i
+
+export function extractAgyConversationId(lsofOutput) {
+  if (typeof lsofOutput !== 'string') return null
+  const ids = new Set()
+  for (const line of lsofOutput.split('\n')) {
+    if (!line.startsWith('n')) continue
+    const match = AGY_CONV_RE.exec(line.slice(1).replace(/\\/g, '/'))
+    const id = match?.[1] || match?.[2]
+    if (id) ids.add(id.toLowerCase())
+  }
+  return ids.size === 1 ? [...ids][0] : null
+}
+
 export async function readProcessCwd(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return null
   if (process.platform !== 'darwin' && process.platform !== 'linux') return null
@@ -117,4 +136,31 @@ export async function readOpenCodeNativeTitle(directory, dbFile = opencodeDbPath
     } catch {}
   }
   return ''
+}
+
+// Read native title and live run status for an Antigravity (agy) conversation.
+export async function readAgyConversationInfo(conversationId, dbFile = agySummariesDbPath()) {
+  if (typeof conversationId !== 'string' || !/^[a-f0-9-]{36}$/i.test(conversationId))
+    return { title: '', active: false }
+  let db
+  try {
+    if ((await lstat(dbFile)).isSymbolicLink()) return { title: '', active: false }
+    const resolvedDb = await realpath(dbFile)
+    db = new DatabaseSync(resolvedDb, { readOnly: true })
+    const row = db
+      .prepare(
+        'SELECT title, status, not_fully_idle FROM conversation_summaries WHERE conversation_id = ? LIMIT 1'
+      )
+      .get(conversationId)
+    if (!row) return { title: '', active: false }
+    const title = summarizeNativeTitle(row.title)
+    const active = row.status === 'CASCADE_RUN_STATUS_RUNNING' || row.not_fully_idle === 1
+    return { title, active }
+  } catch {
+    return { title: '', active: false }
+  } finally {
+    try {
+      db?.close()
+    } catch {}
+  }
 }

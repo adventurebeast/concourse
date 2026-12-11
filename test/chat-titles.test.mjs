@@ -8,7 +8,12 @@ import {
   transcriptNativeTitle,
   validateTranscript
 } from '../src/main/chat-transcript.js'
-import { readCodexNativeTitle, readOpenCodeNativeTitle } from '../src/main/chat-native-title.js'
+import {
+  extractAgyConversationId,
+  readAgyConversationInfo,
+  readCodexNativeTitle,
+  readOpenCodeNativeTitle
+} from '../src/main/chat-native-title.js'
 import { generateChatTitle, localTitleEndpoint } from '../src/main/chat-title-model.js'
 import { cleanChatTitle, parseTitleResult, summarizeNativeTitle } from '../src/shared/chat-title.js'
 import { DatabaseSync } from 'node:sqlite'
@@ -455,5 +460,50 @@ describe('local chat titles', () => {
       title: 'Welcome Search'
     })
     expect(generate).not.toHaveBeenCalled()
+  })
+
+  it('discovers agy conversation IDs from presence/db locks and reads live title + run status', async () => {
+    const id = 'b1590cc2-7b2a-4620-9ea0-314957d54016'
+    expect(
+      extractAgyConversationId(
+        `p18882\nn/Users/Admin/.gemini/antigravity-cli/presence/${id}.lock\nn/Users/Admin/.gemini/antigravity-cli/conversations/${id}.db\n`
+      )
+    ).toBe(id)
+
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'concourse-agy-')))
+    folders.push(root)
+    const dbPath = path.join(root, 'conversation_summaries.db')
+    const db = new DatabaseSync(dbPath)
+    db.exec(
+      'CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, status TEXT, not_fully_idle NUMERIC)'
+    )
+    db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)').run(
+      id,
+      'Concourse App Updates and Improvements',
+      'CASCADE_RUN_STATUS_RUNNING',
+      1
+    )
+    db.close()
+
+    expect(await readAgyConversationInfo(id, dbPath)).toEqual({
+      title: 'Concourse App Updates',
+      active: true
+    })
+
+    const tab = entry()
+    const agyRows = parseProcessSnapshot('1 0 1 2 s001 bash\n2 1 2 2 s001 agy\n')
+    const service = createChatTitles({
+      enabled: () => true,
+      now: () => 5000,
+      discover: async () => ({ provider: 'agy', conversationId: id, path: `agy:${id}` }),
+      readAgyInfo: () => readAgyConversationInfo(id, dbPath),
+      generate: vi.fn()
+    })
+    await service.poll([tab], agyRows)
+    expect(tab.wc.send).toHaveBeenCalledWith('term:agent-active', { id: tab.id, active: true })
+    expect(tab.wc.send).toHaveBeenCalledWith('term:chat-title', {
+      id: tab.id,
+      title: 'Concourse App Updates'
+    })
   })
 })
