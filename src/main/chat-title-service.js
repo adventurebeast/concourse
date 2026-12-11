@@ -5,6 +5,8 @@ import path from 'node:path'
 import { ChatTranscript, validateTranscript } from './chat-transcript.js'
 import { discoverDaemonTranscript } from './chat-title-discovery.js'
 import {
+  extractAgyConversationId,
+  readAgyConversationInfo,
   readCodexNativeTitle,
   readOpenCodeNativeTitle,
   readProcessCwd
@@ -16,7 +18,7 @@ import { getRaw } from './settings.js'
 
 const execFileAsync = promisify(execFile)
 const REFRESH_MS = 180000
-const NATIVE_REFRESH_MS = 10000
+const NATIVE_REFRESH_MS = 3000
 
 export function transcriptRoots() {
   return [
@@ -54,6 +56,12 @@ export async function discoverTranscript(agent, roots = transcriptRoots()) {
       ['-a', '-p', String(agent.pid), '-Fn'],
       { timeout: 1500, maxBuffer: 256 * 1024 }
     )
+    if (provider === 'agy') {
+      const conversationId = extractAgyConversationId(stdout)
+      if (conversationId) {
+        return { provider: 'agy', conversationId, path: `agy:${conversationId}` }
+      }
+    }
     const files = [
       ...new Set(
         stdout
@@ -88,6 +96,7 @@ export function createChatTitles({
   discover = discoverTranscript,
   readCodexTitle = readCodexNativeTitle,
   readOpenCodeTitle = readOpenCodeNativeTitle,
+  readAgyInfo = readAgyConversationInfo,
   now = Date.now
 } = {}) {
   const states = new Map()
@@ -95,20 +104,27 @@ export function createChatTitles({
   const send = (entry, title) => {
     if (!entry.wc.isDestroyed()) entry.wc.send('term:chat-title', { id: entry.id, title })
   }
+  const sendActive = (entry, active) => {
+    if (!entry.wc.isDestroyed()) entry.wc.send('term:agent-active', { id: entry.id, active })
+  }
   function clear(entry) {
     const state = states.get(entry)
     state?.controller?.abort()
+    if (state?.active) sendActive(entry, false)
     states.delete(entry)
     send(entry, '')
   }
   function bind(entry, binding, manual = false) {
     clear(entry)
+    const dbBacked =
+      binding.provider === 'opencode' || (binding.provider === 'agy' && !!binding.conversationId)
     states.set(entry, {
       binding,
       manual,
-      reader: binding.provider === 'opencode' ? null : new ChatTranscript(binding),
+      reader: dbBacked ? null : new ChatTranscript(binding),
       title: '',
       nativeTitle: '',
+      active: false,
       summary: '',
       pending: [],
       next: 0,
@@ -139,7 +155,7 @@ export function createChatTitles({
         const needsVerification = !!state && !state.manual
         if (!state) {
           if (!agent || now() < (entry.nextTitleDiscovery || 0)) continue
-          entry.nextTitleDiscovery = now() + 15000
+          entry.nextTitleDiscovery = now() + 5000
           const binding = await discover({ ...agent, cwd: entry.cwd })
           if (!binding || entry.titleClosed || entry.titlePaused || !enabled()) continue
           bind(entry, binding)
@@ -165,8 +181,13 @@ export function createChatTitles({
           if (dueNative) {
             state.nextNative = now() + NATIVE_REFRESH_MS
             let nativeTitle = ''
+            let nextActive = null
             if (state.binding.provider === 'opencode') {
               nativeTitle = await readOpenCodeTitle(state.binding.cwd)
+            } else if (state.binding.provider === 'agy' && state.binding.conversationId) {
+              const info = await readAgyInfo(state.binding.conversationId)
+              nativeTitle = info?.title || ''
+              nextActive = info?.active === true
             } else if (state.binding.provider === 'codex') {
               nativeTitle = await readCodexTitle(state.binding.path)
             } else if (state.binding.provider === 'claude' && state.reader) {
@@ -177,18 +198,22 @@ export function createChatTitles({
             }
             if (states.get(entry) !== state || entry.titleClosed || entry.titlePaused || !enabled())
               continue
+            if (nextActive !== null && nextActive !== state.active) {
+              state.active = nextActive
+              sendActive(entry, nextActive)
+            }
             if (nativeTitle) {
               state.nativeTitle = nativeTitle
               if (nativeTitle !== state.title) {
                 state.title = nativeTitle
                 send(entry, state.title)
               }
-              if (state.binding.provider === 'opencode') {
+              if (!state.reader) {
                 state.next = now() + REFRESH_MS
                 continue
               }
             }
-            if (state.binding.provider === 'opencode') continue
+            if (!state.reader) continue
           }
           if (!dueLlm) continue
           state.next = now() + REFRESH_MS

@@ -149,7 +149,7 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
   // sub-second gaps between an agent's tokens/tool calls (its animated TUI keeps
   // emitting frames) so it doesn't flicker mid-turn, short enough that a finished
   // command settles promptly. See the PTY onData handler. Tune if it feels twitchy.
-  const IDLE_AFTER_MS = 800
+  const IDLE_AFTER_MS = 2500
   // On settle we classify (Layer 1 — deterministic, free, offline). If the visible tail
   // shows an explicit input prompt, the pane is `awaiting` YOU: the agent's resting
   // state — a y/N, a password, or a permission menu. Otherwise the pane is quiet:
@@ -1647,6 +1647,20 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
     refreshIdentity(s)
   })
 
+  const offAgentActive = api.term.onAgentActive?.(({ id, active }) => {
+    const s = sessions.get(id)
+    if (!s || s.status === 'exited') return
+    s.agentActive = active === true
+    if (s.agentActive) {
+      s.used = true
+      clearTimeout(s.idleTimer)
+      s.idleTimer = null
+      setState(s, 'working')
+    } else if (s.state === 'working') {
+      armSettle(s)
+    }
+  })
+
   api.term.onReady(({ id }) => {
     const s = sessions.get(id)
     if (!s || s.status === 'exited') return
@@ -1719,6 +1733,10 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
   // no timer ever armed (the lazy per-burst arm never fires if nothing visible changes).
   function armSettle(s) {
     clearTimeout(s.idleTimer)
+    if (s.agentActive) {
+      s.idleTimer = null
+      return
+    }
     s.idleTimer = setTimeout(() => {
       s.idleTimer = null
       if (s.status === 'exited') return // the exit handler owns the final state
@@ -1982,6 +2000,7 @@ export function createTerminals({ getRoot, onOpenFile, onFleet, onAwait, onAwait
     clearInterval(animTimer)
     offContext?.()
     offChatTitle?.()
+    offAgentActive?.()
     dismissTabMenu?.()
     resizeObserver.disconnect()
     labelResizeObserver.disconnect()
